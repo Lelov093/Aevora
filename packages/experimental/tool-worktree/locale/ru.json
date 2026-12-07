@@ -2,6 +2,6 @@
   "meta": {
     "title": "Рабочие деревья Git",
     "description": "Позвольте агенту создать новую ветку и рабочее дерево Git, а затем продолжите работу там.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

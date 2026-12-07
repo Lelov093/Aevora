@@ -16,9 +16,9 @@
     "apps/*"
   ],
   "scripts": {
-    "prepare:primary-runtime": "tsx scripts/primary-runtime/prepare.ts",
     "build": "tsx scripts/build.ts",
     "build:artifacts": "tsx scripts/build.ts",
+    "prepare:primary-runtime": "tsx scripts/primary-runtime/prepare.ts",
     "build:web": "pnpm --filter @deepseek-ai/dsh-web-frontend run build",
     "dev:desktop": "pnpm --filter @deepseek-ai/dsh-desktop run dev",
     "start:desktop": "pnpm --filter @deepseek-ai/dsh-desktop run start",
@@ -74,6 +74,7 @@
     "mdast-util-gfm": "^3.1.0",
     "mermaid": "11.17.2",
     "micromark-extension-gfm": "^3.0.0",
+    "oxlint-tsgolint": "7.0.2001",
     "papaparse": "5.5.3",
     "pnpm": "11.28.5",
     "publint": "^0.3.24",

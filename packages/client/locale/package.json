@@ -64,5 +64,8 @@
     "lib/client.js",
     "lib/types/**/*.d.ts"
   ],
-  "scripts": {}
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  }
 }

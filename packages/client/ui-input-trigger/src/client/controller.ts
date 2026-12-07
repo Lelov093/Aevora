@@ -196,12 +196,13 @@ export class InputTriggerController {
       return
     }
     this.stopFetch()
-    this.hit = hit
+    const launchedHit: TriggerHit = { ...hit, launcher: true }
+    this.hit = launchedHit
     this.launcher.set(source)
     this.menu.set(seedGroups(this.menu.getSnapshot(), [match]))
-    this.reduce({ type: 'hit', hit })
-    this.refreshHeaders(hit, [match])
-    this.fetchCandidates(hit, [match])
+    this.reduce({ type: 'hit', hit: launchedHit })
+    this.refreshHeaders(launchedHit, [match])
+    this.fetchCandidates(launchedHit, [match])
   }
 
   /**
@@ -546,6 +547,7 @@ export class InputTriggerController {
       void source
         .candidates(projection, {
           query: hit.query,
+          ...hit.launcher === true ? { launcher: true } : {},
           quoted: hit.quoted,
           position: hit.position,
           drilled: this.drilled,
@@ -589,6 +591,7 @@ export class InputTriggerController {
   ): void {
     const outcome = src.onPick({
       candidate,
+      ...hit.launcher === true ? { launcher: true } : {},
       session: this.project(),
       position: hit.position,
       via: 'menu',

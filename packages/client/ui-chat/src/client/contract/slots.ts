@@ -383,6 +383,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 
   interface SlotFactoryMap {
+    /** Text-only transcript records from before a channel used native turns. */
+    'conversation.chat.history-message': {
+      scope: 'session'; locale: 'chat'
+      props: { outgoing: boolean; text: string; time: number; sourceLabel: string } & Pick<ChatNodeOwnerProps, 'loadImage'>
+    }
     /** Prepared user text, attachments, and references inside a caller-owned message row. */
     'conversation.chat.user.content': {
       scope: 'session'
@@ -454,6 +459,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * the durable message id; a fresh `id` adds an action and reusing one replaces
      * that entry. With no entries, the standard action row remains unchanged.
      */
+    'conversation.chat.user-source': { kind: 'list'; scope: 'session'; owner: AssistantActionOwnerProps }
+    'conversation.chat.reply-source': { kind: 'list'; scope: 'session'; owner: AssistantActionOwnerProps }
     'conversation.chat.assistant-actions': { kind: 'list'; scope: 'session'; owner: AssistantActionOwnerProps }
     /**
      * Frame-wide quota notice chain. The Chat-owned host in `shell.overlay`

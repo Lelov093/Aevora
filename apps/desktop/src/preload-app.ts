@@ -1,7 +1,7 @@
 /** Origin-scoped boot, native directory selection, host paths of picked files, and update presentation with native confirmation actions. */
 
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
@@ -12,6 +12,13 @@ import { createDesktopBrowserBridge } from './preload-browser.ts'
 import type { FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
 
 function createProductApi(): DshDesktopProductApi {
+  const petAvailability = new Set<() => void>()
+  let petAvailable = false
+  const updatePetAvailability = (value: boolean): void => {
+    if (petAvailable === value) return
+    petAvailable = value
+    for (const listener of petAvailability) listener()
+  }
   return {
     protocolVersion: 1,
     browser: createDesktopBrowserBridge(),
@@ -48,6 +55,64 @@ function createProductApi(): DshDesktopProductApi {
         return () => { ipcRenderer.off(DESKTOP_IPC.shortcutsInput, handle) }
       },
     },
+    ...(process.platform !== 'win32' ? {} : {
+      openDesktopPet: () => ipcRenderer.invoke(DESKTOP_IPC.petOpen) as Promise<boolean>,
+      desktopPet: {
+        available: () => petAvailable,
+        subscribeAvailability(listener) {
+          petAvailability.add(listener)
+          return () => { petAvailability.delete(listener) }
+        },
+        subscribe(listener) {
+          let subscribed = true
+          const handle = (_event: Electron.IpcRendererEvent, id: number, action: unknown): void => { listener(id, action) }
+          ipcRenderer.on(DESKTOP_IPC.petEvent, handle)
+          void ipcRenderer.invoke(DESKTOP_IPC.petPrimary, true).then(() => {
+            if (subscribed) updatePetAvailability(true)
+          }).catch(console.error)
+          return () => {
+            if (!subscribed) return
+            subscribed = false
+            ipcRenderer.off(DESKTOP_IPC.petEvent, handle)
+            updatePetAvailability(false)
+            void ipcRenderer.invoke(DESKTOP_IPC.petPrimary, false).catch(console.error)
+          }
+        },
+        publish: (id, snapshot) => ipcRenderer.invoke(DESKTOP_IPC.petPublish, id, snapshot) as Promise<void>,
+      },
+      externalObservation: {
+        textCompanion: {
+          start: (viewId, id, sessionId) => ipcRenderer.invoke(DESKTOP_IPC.textCompanionStart, viewId, id, sessionId),
+          state: viewId => ipcRenderer.invoke(DESKTOP_IPC.textCompanionState, viewId),
+          pause: viewId => ipcRenderer.invoke(DESKTOP_IPC.textCompanionPause, viewId),
+          stop: viewId => ipcRenderer.invoke(DESKTOP_IPC.textCompanionStop, viewId),
+          ask: (viewId, question) => ipcRenderer.invoke(DESKTOP_IPC.textCompanionAsk, viewId, question),
+        },
+        edgeReview: {
+          capture: (id, videoId) => ipcRenderer.invoke(DESKTOP_IPC.edgeTabFrame, id, videoId),
+          start: (id, sessionId, videoId, summary) => ipcRenderer.invoke(DESKTOP_IPC.edgeReviewStart, id, sessionId, videoId, summary),
+          state: () => ipcRenderer.invoke(DESKTOP_IPC.edgeReviewState),
+          stop: () => ipcRenderer.invoke(DESKTOP_IPC.edgeReviewStop),
+          subscribe: (listener) => {
+            const handle = (_event: IpcRendererEvent, message: Parameters<typeof listener>[0]): void => { listener(message) }
+            ipcRenderer.on(DESKTOP_IPC.edgeReviewSpeech, handle)
+            return () => { ipcRenderer.off(DESKTOP_IPC.edgeReviewSpeech, handle) }
+          },
+        },
+        list: () => ipcRenderer.invoke(DESKTOP_IPC.observationList),
+        start: id => ipcRenderer.invoke(DESKTOP_IPC.observationStart, id),
+        stop: () => ipcRenderer.invoke(DESKTOP_IPC.observationStop),
+        state: () => ipcRenderer.invoke(DESKTOP_IPC.observationState),
+        pairAudio: () => ipcRenderer.invoke(DESKTOP_IPC.observationPairAudio),
+        stopAudio: () => ipcRenderer.invoke(DESKTOP_IPC.observationStopAudio),
+        requestKeyFrame: id => ipcRenderer.invoke(DESKTOP_IPC.observationKeyFrameRequest, id),
+        readKeyFrame: id => ipcRenderer.invoke(DESKTOP_IPC.observationKeyFrameRead, id),
+        retainKeyFrame: (id, sessionId) => ipcRenderer.invoke(DESKTOP_IPC.observationKeyFrameRetain, id, sessionId),
+        sendKeyFrame: (id, sessionId, question) => ipcRenderer.invoke(DESKTOP_IPC.observationKeyFrameSend, id, sessionId, question),
+        cancelKeyFrameModel: id => ipcRenderer.invoke(DESKTOP_IPC.observationKeyFrameModelCancel, id),
+        discardKeyFrame: () => ipcRenderer.invoke(DESKTOP_IPC.observationKeyFrameDiscard),
+      },
+    }),
     shortcuts: {
       get: definitions => ipcRenderer.invoke(DESKTOP_IPC.shortcutsGet, definitions) as Promise<ShortcutConfigSnapshot>,
       edit: (edit, revision) => ipcRenderer.invoke(DESKTOP_IPC.shortcutsEdit, edit, revision) as Promise<ShortcutSaveResult>,

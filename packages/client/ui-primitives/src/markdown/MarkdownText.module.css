@@ -283,6 +283,14 @@
   padding-right: 0;
 }
 
+:global(body[data-ds-theme='aevora']) .tableScroll th:not(:empty) {
+  background: var(--aevora-table-cool);
+}
+
+:global(body[data-ds-theme='aevora']) .tableScroll th:nth-child(odd):not(:empty) {
+  background: var(--aevora-table-warm);
+}
+
 .tableScroll table code {
   font-size: 11px;
 }

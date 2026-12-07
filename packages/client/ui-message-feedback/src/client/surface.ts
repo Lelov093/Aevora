@@ -26,7 +26,7 @@ export class FeedbackSurface {
   constructor(private readonly ctx: ClientContext, private readonly sessionId: SessionId) {
     this.feedback = new MessageFeedbackController(ctx.remote.messageFeedback, sessionId)
     this.dialog = new FeedbackDialogController((target, entry) => target.kind === 'message'
-      ? this.feedback.rate(target.messageId, target.rating, entry)
+      ? this.feedback.rate(target.messageId, target.rating, entry, target.version)
       : this.recordSession(entry))
   }
 

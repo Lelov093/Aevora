@@ -2,6 +2,6 @@
   "meta": {
     "title": "Maschinelle Übersetzung der Argumentation",
     "description": "Maschinelle Übersetzung erweiterter Argumentation; Der Quelltext wird an den ausgewählten Dienst gesendet.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

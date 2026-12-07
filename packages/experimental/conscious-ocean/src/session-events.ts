@@ -1,6 +1,7 @@
 /** Durable Session events for request-level Context Activation observation. */
 
 import type { SessionId, SessionSeq, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
+import type { AdapterInputProjection } from '@deepseek-ai/dsh-llm'
 import type {
   ActivationRequestId,
   ActivationRequestKind,
@@ -16,10 +17,33 @@ declare module '@deepseek-ai/dsh-session/types' {
     'cognition/trace-start': CognitionTraceStartEvent
     /** Carries one bounded batch of redacted activation decisions; log-only. */
     'cognition/activation-batch': CognitionActivationBatchEvent
-    /** Records an AgentLoop-owned model request attempt for an attached Manifest; log-only. */
+    /** Records local dispatch of one AgentLoop attempt, including zero recall; log-only. */
     'cognition/request-submitted': CognitionRequestSubmittedEvent
     /** Closes one Activation Trace and optionally records its prepared Manifest; log-only. */
     'cognition/trace-end': CognitionTraceEndEvent
+  }
+  interface PluginRecordMap {
+    /** One independently admitted stream. Signal and provider transport state are excluded. */
+    'plugin:conscious-ocean/call': { purpose: string; ownerSeq: number; input: Omit<import('@deepseek-ai/dsh-llm').GenerateOptions, 'signal'> }
+    /** Resolved adapter fields which differ from the admitted input. */
+    'plugin:conscious-ocean/call-adapter': { callSeq: SessionSeq; changes: Partial<Omit<import('@deepseek-ai/dsh-llm').GenerateOptions, 'signal'>> }
+    /** End of the observed stream, independent of subsequent business validation or external delivery. */
+    'plugin:conscious-ocean/call-result': { callSeq: SessionSeq; finish: string; output: import('@deepseek-ai/dsh-llm').ContentBlock[]; usage?: import('@deepseek-ai/dsh-llm').TokenUsage }
+    /** Source offsets refer to the committed message's original text block. */
+    'plugin:conscious-ocean/recall-sources': { eventSeq: SessionSeq; locations: readonly import('./types.ts').RecallLocation[] }
+    /** The original automatic recall and the replacement used by later requests. */
+    'plugin:conscious-ocean/history-exclusion': {
+      originalSeq: SessionSeq
+      replacementSeq: SessionSeq
+      forgottenSources: readonly import('./types.ts').CognitiveSourceId[]
+      wholeMessage: boolean
+    }
+    /** Named contributions to the exact committed system message. */
+    'plugin:conscious-ocean/system-sections': { eventSeq: SessionSeq; sections: readonly { name: string; length: number }[] }
+    /** Immutable Session prefix captured before entering LLM middleware. */
+    'plugin:conscious-ocean/frozen-input': { submissionEventSeq: SessionSeq; inputThroughSeq: SessionSeq }
+    /** Route choices for reproducing the arguments at the local adapter entry. */
+    'plugin:conscious-ocean/adapter-input': { submissionEventSeq: SessionSeq; projection: AdapterInputProjection }
   }
 }
 

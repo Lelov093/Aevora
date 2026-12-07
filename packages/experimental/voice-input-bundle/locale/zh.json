@@ -2,6 +2,6 @@
   "meta": {
     "title": "语音输入",
     "description": "使用本地识别，或在语音设置添加自己的在线识别提供商；本地模型按需单独准备。",
-    "detail": "assets/DETAIL.zh.md"
+    "detail": "docs/DETAIL.zh.md"
   }
 }

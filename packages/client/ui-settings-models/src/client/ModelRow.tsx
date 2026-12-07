@@ -3,11 +3,13 @@
 import type { DragEvent, ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconDragHandleOutlineRegular,
-  IconTrashOutlineRegular, Tooltip, useRowDragPreview,
+  IconTrashOutlineRegular, Switch, Tooltip, useRowDragPreview,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import type { ModelsKey } from './locales.ts'
 import { ModelInputTypes } from './ModelInputTypes.tsx'
+import { ModelModalityFields } from './ModelModalityFields.tsx'
+import type { ModelModalityFieldsProps } from './ModelModalityFields.tsx'
 import { ModelReasoningEfforts } from './ModelReasoningEfforts.tsx'
 import type { ModelRowOrder } from './useModelRows.ts'
 import styles from './ModelsSection.module.css'
@@ -29,6 +31,9 @@ interface ModelRowProps {
   inputField: 'inputModalities' | 'input'
   inputFallback?: readonly string[] | undefined
   inputLoading?: boolean
+  modalities?: Omit<ModelModalityFieldsProps, 't' | 'disabled' | 'position'>
+  selectedForBatch?: boolean
+  onSelectForBatch?: (selected: boolean) => void
   /** Levels the row's `reasoningEfforts` may declare; absent or empty shows no reasoning control. */
   reasoningLevels?: readonly string[] | undefined
   expanded: boolean
@@ -142,6 +147,13 @@ export function ModelRow(props: ModelRowProps): ReactNode {
           <IconTrashOutlineRegular size={14} />
         </button>
       </div>
+      {props.onSelectForBatch !== undefined && (
+        <span className={styles['modelBatchRow']}>
+          <span>{t('modelBatchSelect')}</span>
+          <Switch label={`${t('modelBatchSelect')} ${String(position)}`} checked={props.selectedForBatch === true}
+            disabled={disabled} onChange={props.onSelectForBatch} />
+        </span>
+      )}
       {props.expanded
         ? (
           <div className={styles['modelAdvanced']}>
@@ -161,10 +173,12 @@ export function ModelRow(props: ModelRowProps): ReactNode {
                 />
               </label>
             ))}
-            <ModelInputTypes
-              model={model} field={props.inputField} position={position}
-              fallback={props.inputFallback} disabled={disabled || props.inputLoading === true} t={t} onChange={props.onChange}
-            />
+            {props.modalities === undefined ? (
+              <ModelInputTypes
+                model={model} field={props.inputField} position={position}
+                fallback={props.inputFallback} disabled={disabled || props.inputLoading === true} t={t} onChange={props.onChange}
+              />
+            ) : <ModelModalityFields {...props.modalities} position={position} disabled={disabled} t={t} />}
             {props.reasoningLevels !== undefined && props.reasoningLevels.length > 0
               ? (
                 <ModelReasoningEfforts

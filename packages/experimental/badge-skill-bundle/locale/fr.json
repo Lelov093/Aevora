@@ -2,6 +2,6 @@
   "meta": {
     "title": "Compétence du badge DSH",
     "description": "Laissez les agents ajouter un badge « propulsé par dsh » aux documents, demandes d'extraction et autres sorties.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

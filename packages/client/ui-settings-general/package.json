@@ -44,7 +44,10 @@
       "platform": "web"
     }
   },
-  "scripts": {},
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  },
   "license": "MIT",
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:~"

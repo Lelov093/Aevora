@@ -35,6 +35,8 @@ export const zh = {
   'aevora.pending': "待接入",
   'aevora.account.title': "Aevora 账号",
   'aevora.account.pending': "Aevora 账号服务尚未接入，当前可直接使用本地功能。模型服务可在设置中独立配置。",
+  'aevora.companion.show': '显示伙伴',
+  'aevora.companion.unavailable': '暂时无法显示伙伴，请重试。',
   'aevora.feedback.title': "意见反馈",
   'aevora.feedback.pending': "Aevora 反馈渠道尚未接入，后续开放。",
   'aevora.rating.title': "回答评价",

@@ -530,8 +530,12 @@ export function RecallBody({ content, source, t }: {
   )
 }
 
-/** The one-line account a `notice` puts on its collapsed row, when it records one. */
-function noticeSummary(source: unknown): string | null {
+/**
+ * Read the recorded summary of a notice.
+ * @param source - the durable notice source.
+ * @returns the recorded summary, or null when it is absent or invalid.
+ */
+export function noticeSummary(source: unknown): string | null {
   const summary = asRecord(source)?.['summary']
   return typeof summary === 'string' && summary !== '' ? summary : null
 }

@@ -37,6 +37,8 @@ export const en = {
   'aevora.pending': "Not connected",
   'aevora.account.title': "Aevora account",
   'aevora.account.pending': "Aevora accounts are not connected yet. Local features are available without signing in. Configure model providers separately in Settings.",
+  'aevora.companion.show': 'Show companion',
+  'aevora.companion.unavailable': 'The companion could not be shown. Try again.',
   'aevora.feedback.title': "Product feedback",
   'aevora.feedback.pending': "Aevora feedback is not connected yet.",
   'aevora.rating.title': "Response rating",

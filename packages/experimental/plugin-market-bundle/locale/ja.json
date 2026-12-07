@@ -2,6 +2,6 @@
   "meta": {
     "title": "カスタムプラグインインデックス",
     "description": "プラグインページに「見つける」タブを追加し、登録したプラグインインデックスからプラグインを参照、インストールします。",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

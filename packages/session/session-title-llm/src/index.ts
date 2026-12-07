@@ -8,7 +8,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { createUserMessage, BlockAssembler } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, BlockAssembler, markAuxiliaryRequest } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -264,7 +264,7 @@ export async function executeSessionTitleLlm(
     purpose: 'session-title',
     signal: callDeadline.signal,
   })
-  request.session.append('session/title-llm-request', {
+  const { seq } = request.session.append('session/title-llm-request', {
     titleProvider,
     messageSeqs: [...prepared.messageSeqs],
     route,
@@ -275,7 +275,7 @@ export async function executeSessionTitleLlm(
   })
   callDeadline.signal.throwIfAborted()
   const assembler = new BlockAssembler()
-  for await (const chunk of call.stream(options)) {
+  for await (const chunk of call.stream(markAuxiliaryRequest(options, { sessionId: request.session.id, purpose: 'session-title', eventSeq: seq }))) {
     callDeadline.signal.throwIfAborted()
     assembler.push(chunk)
   }

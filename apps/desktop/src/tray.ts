@@ -1,15 +1,17 @@
-/** Windows system tray: the always-present way back to a hidden window and the explicit quit entry. */
+/** Windows tray actions for the primary window, the pet, and application quit. */
 
 import { Menu, nativeImage, Tray } from 'electron'
 import type { DesktopLocale } from './locale.ts'
 
-/** Main-process actions the tray triggers; both run the same paths as the window and application menu. */
+/** Main-process actions available from the system tray. */
 export interface DesktopTrayOptions {
   /** Multi-size ICO rendered by `scripts/render-tray-icon.ts`; Windows picks the bitmap for the display scale. */
   readonly iconPath: string
   readonly locale: () => DesktopLocale
   /** Show and focus the primary window. */
   readonly open: () => void
+  /** Open the pet while the current workspace is available. */
+  readonly pet: { readonly visible: () => boolean; readonly available: () => boolean; readonly open: () => void }
   /** Request quit through the same confirmation as every other quit entry. */
   readonly quit: () => void
 }
@@ -34,6 +36,8 @@ export class DesktopTray {
     tray.setToolTip(messages.aboutProduct)
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: messages.openApplication, click: () => { this.options.open() } },
+      { label: messages.petOpen, visible: this.options.pet.visible(), enabled: this.options.pet.available(),
+        click: () => { this.options.pet.open() } },
       { type: 'separator' },
       { label: messages.quitApplication, click: () => { this.options.quit() } },
     ]))

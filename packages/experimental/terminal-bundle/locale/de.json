@@ -2,6 +2,6 @@
   "meta": {
     "title": "Persistente Terminals",
     "description": "Halten Sie Shell-Prozesse über Tool-Aufrufe hinweg am Leben.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

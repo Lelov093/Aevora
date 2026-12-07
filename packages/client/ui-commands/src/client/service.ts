@@ -224,6 +224,7 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
   private async candidates(session: ClientSessionContext, req: CandidateRequest): Promise<readonly InputTriggerCandidate[]> {
     const list = await this.directory.ensureReady(session.sessionId, req.signal)
     const rows: InputTriggerCandidate[] = []
+    const launcherSections = new Map<string, InputTriggerCandidate[]>()
     const seen = new Set<string>()
     for (const c of list) {
       seen.add(c.name)
@@ -234,26 +235,40 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
       })
     }
     for (const contribution of this.live.contributions.values()) {
+      if (contribution.launcherSection !== undefined && req.launcher !== true) continue
       if (!contribution.available(session)) continue
       if (seen.has(contribution.name)) {
         throw new Error(`ui-commands: contribution /${contribution.name} collides with a host command`)
       }
-      rows.push({
+      const row: InputTriggerCandidate = {
         name: contribution.name,
         ...(contribution.label === undefined ? {} : { label: contribution.label() }),
         ...(contribution.description === undefined ? {} : { description: contribution.description() }),
         ...(contribution.icon === undefined ? {} : { icon: contribution.icon }),
-      })
+      }
+      if (contribution.launcherSection === undefined) rows.push(row)
+      else {
+        const section = contribution.launcherSection()
+        const sectionItems = launcherSections.get(section) ?? []
+        sectionItems.push({ ...row, section, showAlias: false })
+        launcherSections.set(section, sectionItems)
+      }
     }
     const visible = rows.filter(c => req.position === 'leading' || c.hint === undefined)
-    return req.query === '' ? sectionRows(visible, this.t) : rankByName(visible, req.query)
+    return req.query === '' ? [...sectionRows(visible, this.t), ...Array.from(launcherSections.values()).flat()]
+      : rankByName(visible, req.query)
   }
 
   /** Decision table, menu column: contribution/decorated-host → popup or action; host input → claim; host bare → detached execute. */
   private dispatch(pick: InputTriggerPick): PickOutcome {
     const name = pick.candidate.name
     const contribution = this.live.contributions.get(name)
-    if (contribution !== undefined && contribution.available(pick.session)) {
+    if (contribution?.launcherSection !== undefined && pick.launcher === true) {
+      if (!contribution.available(pick.session)) return undefined
+      contribution.ui.run(pick.session)
+      return 'handled'
+    }
+    if (contribution !== undefined && contribution.launcherSection === undefined && contribution.available(pick.session)) {
       this.invoke(name, contribution.ui, pick.session, { via: 'menu', span: pick.span })
       return 'handled'
     }
@@ -333,7 +348,7 @@ export class CommandUiRuntime extends Service implements CommandUiContract {
       throw new Error(this.t('notice.attachmentsUnsupported', { command: typedName }))
     }
     const contribution = this.live.contributions.get(typedName)
-    if (contribution !== undefined && contribution.available(session)) {
+    if (contribution !== undefined && contribution.launcherSection === undefined && contribution.available(session)) {
       if (!bare) return undefined
       if (envelope.attachments > 0 && contribution.ui.kind !== 'action') refuseAttachments()
       this.invoke(typedName, contribution.ui, session, { via: 'enter', token })

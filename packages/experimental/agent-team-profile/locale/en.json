@@ -2,6 +2,6 @@
   "meta": {
     "title": "Agent teams",
     "description": "Enable team collaboration, team tools, the member roster, and the shared task board.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

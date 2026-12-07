@@ -424,6 +424,100 @@
   cursor: default;
 }
 
+:global(body[data-ds-theme='aevora']) .card {
+  corner-shape: round;
+}
+
+:global(body[data-ds-theme='aevora']) .card::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 5%;
+  width: min(13%, 88px);
+  height: 8px;
+  border-radius: 2px 2px 4px 1px;
+  background: linear-gradient(90deg, white 0 12%, transparent 12% 18%, white 18% 100%);
+  transform: skewX(-38deg);
+  pointer-events: none;
+}
+
+:global(body[data-ds-theme='aevora']) .input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+:global(body[data-ds-theme='aevora']) .add {
+  box-shadow: inset 0 0 0 1px var(--aevora-border-soft);
+}
+
+:global(body[data-ds-theme='aevora']) .add:is(:active, [aria-expanded='true']):not(:disabled) {
+  box-shadow: inset 0 2px 0 var(--aevora-workspace-stroke);
+}
+
+:global(body[data-ds-theme='aevora']) .primary:active:not(:disabled) {
+  box-shadow: inset 0 2px 0 var(--aevora-step-blue);
+}
+
+:global(body[data-ds-theme='aevora']) .primary:active:not(:disabled) > svg {
+  transform: translateY(2px);
+}
+
+.sendFeedback {
+  display: none;
+}
+
+:global(body[data-ds-theme='aevora']) .trailing {
+  position: relative;
+}
+
+:global(body[data-ds-theme='aevora']) .sendFeedback[data-active] {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  top: 0;
+  right: -6px;
+  pointer-events: none;
+  animation: send-confirmed 380ms ease-out both;
+}
+
+.sendFeedback > span {
+  width: 7px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--aevora-color-pink);
+  transform: rotate(-36deg);
+}
+
+.sendFeedback > span:nth-child(2) {
+  background: var(--aevora-feedback-gold);
+  transform: translateX(2px);
+}
+
+.sendFeedback > span:nth-child(3) {
+  background: var(--aevora-feedback-green);
+  transform: rotate(24deg);
+}
+
+@keyframes send-confirmed {
+  0% { opacity: 0; transform: translateX(-4px); }
+  32% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(body[data-ds-theme='aevora']) .primary:active:not(:disabled) > svg {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :global(body[data-ds-theme='aevora']) .card:has(.input:focus) {
+    outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+    outline-offset: -2px;
+  }
+}
+
 .retry {
   margin-left: 8px;
   padding: 1px 8px;

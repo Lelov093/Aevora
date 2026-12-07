@@ -21,7 +21,26 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'llm/adapters-updated'(): void
+    /**
+     * Reports the route transformations used for one local adapter invocation.
+     * @mode parallel
+     * @param request - original stream request, before route projection.
+     * @param projection - historical inputs needed to reproduce the adapter's arguments.
+     * @param dispatched - resolved options passed to this local adapter invocation.
+     */
+    'llm/adapter-input'(request: GenerateOptions, projection: AdapterInputProjection, dispatched: GenerateOptions): void
   }
+}
+
+/** Dispatch-time choices needed to replay the local adapter input without I/O. */
+export interface AdapterInputProjection {
+  readonly toolUpdate?: ToolUpdate
+  readonly imagesAsText: boolean
+  /** Resolved paths in file occurrence order, including null for unavailable paths. */
+  readonly filePaths: readonly (string | null)[]
+  /** Historical assistant providers whose opaque replay state was removed. */
+  readonly strippedReplayProviders: readonly string[]
+  readonly inlineImagesOnly?: true
 }
 
 export type {
@@ -299,6 +318,8 @@ export interface LlmModelDiscoveryRequest {
    * it costs no network call.
    */
   provider?: string
+  /** Prefer the configured endpoint's listing when an address and listable protocol are available. */
+  preferEndpoint?: boolean
   /**
    * Endpoint to interrogate. Optional because a route the adapter already
    * describes needs none; a route it does not must supply one.
@@ -340,8 +361,10 @@ export interface LlmDiscoveredModel {
   contextWindow?: number
   /** Maximum output tokens, when disclosed. */
   maxTokens?: number
-  /** Accepted input types when disclosed by the catalog or endpoint; absent means unknown. */
+  /** Input types usable through this adapter's conversation format, when known. */
   inputModalities?: readonly ModelModality[]
+  /** Model input and output types disclosed by the provider, including types the adapter cannot transport. */
+  modalities?: { input?: readonly string[]; output?: readonly string[] }
 }
 
 /** One adapter-discovered model; catalog membership is advisory, not request validation. */
@@ -527,6 +550,8 @@ export interface ToolHistory {
 
 /** A single model request, fully assembled. */
 export interface GenerateOptions {
+  /** Send request images inline without provider files or adapter-owned retry. */
+  readonly inlineImagesOnly?: true
   /** Registered provider route selecting the adapter instance. */
   provider: string
   model: string

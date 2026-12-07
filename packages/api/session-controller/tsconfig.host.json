@@ -23,6 +23,7 @@
     "src/skill-catalog.ts"
   ],
   "references": [
+    { "path": "../../core/tools" },
     {
       "path": "../../../vendor/cordis"
     },

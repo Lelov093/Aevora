@@ -501,6 +501,7 @@
 
 .modelListHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
@@ -649,6 +650,70 @@
   gap: 16px;
   min-height: 32px;
   align-items: center;
+}
+
+.modelMedia,
+.modelMediaConfirmation,
+.modelBatch {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.candidateDetails {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.candidateModalities {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.modelMediaChoices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.modelMediaChoice,
+.modelBatchRow {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.modelMediaChoice {
+  padding: 4px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.modelMediaChoice small {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.modelMediaConfirmation > button {
+  justify-self: start;
+}
+
+.modelBatch {
+  padding: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.modelEntry > .modelBatchRow {
+  margin-top: 6px;
 }
 
 .modelFieldLabel {
@@ -898,6 +963,43 @@ select.input {
   gap: 8px;
   padding: 6px 8px;
   cursor: pointer;
+}
+
+.candidateControl {
+  position: relative;
+  display: grid;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+}
+
+.candidateControl input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.candidateMark {
+  display: grid;
+  place-items: center;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  pointer-events: none;
+}
+
+.candidateControl input:not(:checked) + .candidateMark svg {
+  visibility: hidden;
+}
+
+.candidateControl input:focus-visible + .candidateMark {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
 }
 
 .candidateId {

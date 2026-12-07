@@ -2,6 +2,6 @@
   "meta": {
     "title": "Persistent terminals",
     "description": "Keep shell processes alive across tool calls.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

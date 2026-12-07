@@ -114,6 +114,16 @@ export class AgentModel implements Model {
     this.session.append('model/selection', toSelection(selection.provider, selection.model, selection.reasoningEffort))
   }
 
+  /** Preserve the user's choice when a live follow-up uses a different reasoning effort.
+   * @param header - Actual configuration about to be recorded for this request.
+   */
+  preserveSelectionFor(header: EpochHeader): void {
+    const current = this.current()
+    if (current && !sameModelSelection(current, selectionOfHeader(header)) && !sameModelSelection(current, this.readState().pending)) {
+      this.session.append('model/selection', current)
+    }
+  }
+
   private recordedSelection(): ModelSelection | null {
     const state = this.readState()
     return state.pending ?? state.lastUsed

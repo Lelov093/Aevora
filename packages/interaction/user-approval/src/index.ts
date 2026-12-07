@@ -148,6 +148,20 @@ export interface ApprovalRequest extends ApprovalRequestEvent {
   readonly signal?: AbortSignal
 }
 
+/** Exact plain-text preview shown by the local application before a privileged action. */
+export interface InteractiveApprovalPreview {
+  readonly detail: string
+  readonly expiresAt: number
+}
+
+/** Host-only answerer installed by the application that owns the native window. */
+export type InteractiveApprovalResponder = (preview: InteractiveApprovalPreview, signal: AbortSignal) => Promise<ApprovalOutcome>
+
+/** An affirmative local decision stays valid only while its responder and policy are current. */
+export type InteractiveApprovalDecision =
+  | { readonly outcome: 'allowed-once'; readonly isCurrent: () => boolean }
+  | { readonly outcome: Exclude<ApprovalOutcome, 'allowed-once'> }
+
 /** Plugin config. All optional — `static Config` supplies the defaults. */
 export interface Config {
   /**
@@ -172,6 +186,7 @@ export class ApprovalService extends Service {
   })
 
   private approvalProjectionHandle!: ProjectionHandle<ApprovalState>
+  private interactiveResponder?: { readonly answer: InteractiveApprovalResponder }
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'approval')
@@ -240,6 +255,49 @@ export class ApprovalService extends Service {
    *   append commit point.
    */
   async request(req: ApprovalRequest): Promise<ApprovalOutcome> {
+    return await this.recordRequest(req, () => this.ctx.waterfall(
+      scopeTarget(req.agent, req.agent), 'approval/request', req,
+      () => Promise.resolve<ApprovalOutcome>('unavailable'),
+    ))
+  }
+
+  /**
+   * Bind the application's local responder. Ordinary approval listeners cannot answer its requests.
+   * @param responder - native application answerer installed by the owning Host composition.
+   * @returns disposer that invalidates decisions issued through this registration.
+   */
+  registerInteractiveResponder(responder: InteractiveApprovalResponder): () => void {
+    if (this.interactiveResponder !== undefined) throw new Error('An interactive approval responder is already registered.')
+    const registration = { answer: responder }
+    this.interactiveResponder = registration
+    return () => {
+      if (this.interactiveResponder === registration) delete this.interactiveResponder
+    }
+  }
+
+  /**
+   * Ask for a native, single-action decision and record it through the ordinary approval audit.
+   * @param req - open-turn approval request carrying the action and cancellation lifetime.
+   * @param preview - complete content and absolute deadline displayed by the local application.
+   * @returns the outcome and, for a grant, a live check to run at the dispatch boundary.
+   */
+  async requestInteractive(
+    req: ApprovalRequest & { readonly signal: AbortSignal }, preview: InteractiveApprovalPreview,
+  ): Promise<InteractiveApprovalDecision> {
+    const responder = this.interactiveResponder
+    const exactPreview = Object.freeze({ ...preview })
+    const isCurrent = () => responder !== undefined && responder === this.interactiveResponder
+      && !req.signal.aborted && Date.now() < exactPreview.expiresAt && this.effectivePolicy(req.agent.session) === 'ask'
+    const outcome = await this.recordRequest(req, async () => {
+      if (responder === undefined) return 'unavailable'
+      if (!isCurrent()) return 'cancelled'
+      const decision = await responder.answer(exactPreview, req.signal)
+      return isCurrent() ? decision : 'cancelled'
+    })
+    return outcome === 'allowed-once' ? { outcome, isCurrent } : { outcome }
+  }
+
+  private async recordRequest(req: ApprovalRequest, answerer: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome> {
     const session = req.agent.session
     if (!this.approvalStateOf(session).turnOpen) {
       throw new Error(
@@ -255,7 +313,7 @@ export class ApprovalService extends Service {
       ...req.callId !== undefined ? { callId: req.callId } : {},
       ...req.reason !== undefined ? { reason: req.reason } : {},
     })
-    const outcome = await this.decide(req, session)
+    const outcome = await this.decide(req, session, answerer)
     session.append('approval/decided', { id, outcome })
     return outcome
   }
@@ -290,7 +348,7 @@ export class ApprovalService extends Service {
    * @param session - the request agent's session used for policy lookup.
    * @returns the normalized closed outcome.
    */
-  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalOutcome> {
+  private async decide(req: ApprovalRequest, session: Session, answerer: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome> {
     const signal = req.signal
     if (signal?.aborted) return 'cancelled'
     // The 'never' policy is decided HERE, before any dispatch: a listener
@@ -303,12 +361,7 @@ export class ApprovalService extends Service {
     // SYNCHRONOUSLY (before its first await) must land in the same rejection
     // path as an async one — `Promise.resolve(call())` would let it escape
     // the containment into the caller.
-    const answer: Promise<ApprovalOutcome> = Promise.resolve().then(
-      () => this.ctx.waterfall(
-        scopeTarget(req.agent, req.agent), 'approval/request', req,
-        () => Promise.resolve<ApprovalOutcome>('unavailable'),
-      ),
-    ).then(
+    const answer: Promise<ApprovalOutcome> = Promise.resolve().then(answerer).then(
       // Normalize a rogue (non-vocabulary) answerer return to the fail-closed
       // outcome instead of leaking it into callers' closed-union switches.
       outcome => OUTCOMES.includes(outcome) ? outcome : 'unavailable',

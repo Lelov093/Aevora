@@ -98,6 +98,39 @@ export interface PackageRow {
   readonly readOnlyReason?: ReadOnlyReason
 }
 
+const aevoraNames: Readonly<Record<string, LocalizedText>> = {
+  'aevora-control': { zh: '伙伴功能服务', en: 'Companion services' },
+  'aevora-identity': { zh: '身份与角色卡', en: 'Identity and role card' },
+  'aevora-memory': { zh: '记忆', en: 'Memory' },
+  'aevora-conscious-ocean': { zh: '意识空间', en: 'Conscious Space' },
+  'aevora-observation': { zh: '窗口观察', en: 'Window observation' },
+  'aevora-conscious-ocean-trace-producer': { zh: '意识空间活动记录', en: 'Conscious Space activity records' },
+  'aevora-desktop-live-diagnostic': { zh: '桌面运行诊断', en: 'Desktop diagnostics' },
+}
+
+const aevoraDescriptions: Readonly<Record<string, LocalizedText>> = {
+  'aevora-control': { zh: '为伙伴日记、阅读和外部连接提供服务。', en: 'Runs the diary, reading activities and external connections.' },
+  'aevora-identity': { zh: '管理伙伴的名字、人设和角色卡。', en: 'Manages your companion’s name, persona and role card.' },
+  'aevora-memory': { zh: '保存和回顾伙伴的记忆。', en: 'Stores and recalls your companion’s memories.' },
+  'aevora-conscious-ocean': { zh: '查看伙伴当前关注的线索与记忆。', en: 'Shows the clues and memories your companion is attending to.' },
+  'aevora-observation': { zh: '允许伙伴观察你选定的窗口。', en: 'Lets your companion observe a window you select.' },
+  'aevora-conscious-ocean-trace-producer': { zh: '记录伙伴的活动，供意识空间回顾。', en: 'Records companion activities for the Conscious Space.' },
+  'aevora-desktop-live-diagnostic': { zh: '查看桌面运行状态，帮助排查问题。', en: 'Shows desktop runtime information for troubleshooting.' },
+}
+
+function aevoraPluginRows(plugins: readonly PluginInfo[]): PackageRow[] {
+  return plugins.flatMap(plugin => {
+    const id = plugin.patchId ?? plugin.moduleName
+    const module = plugin.moduleName.replaceAll('\\', '/')
+    if (!id.startsWith('aevora-') && !/(?:^|[/@])(?:dsh-experimental-)?aevora-[^/]+(?:\/|$)/iu.test(module)
+      && !/(?:\/experimental\/|@deepseek-ai\/dsh-experimental-)(?:memory|conscious-ocean)(?:\/|$)/u.test(module)) return []
+    return [{ entryId: plugin.entryId, rowId: id, moduleName: module, enabled: plugin.enabled, phase: plugin.fiberPhase,
+      meta: { ...plugin.meta, title: aevoraNames[id] ?? plugin.meta?.title ?? id,
+        ...(aevoraDescriptions[id] && { description: aevoraDescriptions[id] }) },
+      ...(plugin.readOnlyReason && { readOnlyReason: plugin.readOnlyReason }) }]
+  })
+}
+
 /** One bundle as the page shows it: the Host's bundle joined with the entries its rows run as. */
 export interface PackageView {
   readonly name: string
@@ -379,6 +412,8 @@ export interface PluginManagerState {
    * cached refresh failures reported by toast. Background reads do not start the spinner.
    */
   readonly refreshStatus: 'idle' | 'refreshing' | 'failed'
+  /** Profile-owned Aevora rows, including disabled entries whose clients are unloaded. */
+  readonly aevoraRows?: readonly PackageRow[]
   readonly packages: readonly PackageView[]
   /** Package names and row keys with an action crossing the wire. */
   readonly busy: readonly string[]
@@ -1081,7 +1116,7 @@ export class PluginManagerController {
         }
         if (inventory.value.managementAvailable !== true) {
           this.hasCachedInventory = false
-          this.patch({ status: 'unavailable', packages: [] })
+          this.patch({ status: 'unavailable', packages: [], aevoraRows: [] })
           continue
         }
         const [bundles, plugins] = await Promise.all([
@@ -1097,6 +1132,7 @@ export class PluginManagerController {
         this.patch({
           status: 'ready',
           refreshStatus: this.getSnapshot().refreshStatus === 'refreshing' ? 'refreshing' : 'idle',
+          aevoraRows: aevoraPluginRows(plugins.value),
           packages: sortPackages(bundles.value.map(bundle => packageView(bundle, plugins.value))),
         })
         this.dropStaleVersions()

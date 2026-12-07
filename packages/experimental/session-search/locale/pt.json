@@ -2,6 +2,6 @@
   "meta": {
     "title": "Pesquisa de sessão",
     "description": "Forneça aos agentes ferramentas para pesquisar e ler sessões anteriores do espaço de trabalho atual.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

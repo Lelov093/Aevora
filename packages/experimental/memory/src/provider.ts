@@ -198,6 +198,8 @@ export function createMemoryProvider(store: MemoryRecordStore, options: MemoryPr
     const next = memoryItemSchema.parse({
       ...currentValue,
       ...parsed.data,
+      sourceEvidence: parsed.data.sourceEvidence ?? currentValue.sourceEvidence,
+      confirmedAt: parsed.data.confirmedAt ?? currentValue.confirmedAt,
       ...(parsed.data.applicability === null ? { applicability: undefined } : {}),
       ...(parsed.data.emotionObservation === null ? { emotionObservation: undefined } : {}),
       ...(parsed.data.temporalContext === null ? { temporalContext: undefined } : {}),

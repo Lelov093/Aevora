@@ -81,10 +81,12 @@ export interface PromptContext {
   readonly name: string
   /** Contexts are joined in ascending order. */
   readonly order: number
-  /** Static text or a provider evaluated at assembly and admission refresh. Empty text contributes nothing. */
+  /** Static text or a provider. Empty text contributes nothing. */
   readonly text: string | ((context: AssembleContext) => string)
   /** Whether to interpolate prompt variables. Defaults to true; false preserves literal text. */
   readonly interpolate?: boolean
+  /** Leave an empty slot during assembly and resolve text only during admission refresh. */
+  readonly admissionOnly?: boolean
   /** Keep this operational context when optional runtime context is disabled. */
   readonly required?: boolean
 }
@@ -178,6 +180,7 @@ const CONTEXT_ORDERS = {
   APPROVAL_POLICY: 115,
   SUBAGENT_DELEGATION: 120,
   TEAM_IDENTITY: 125,
+  WINDOW_OBSERVATION: 130,
   // Process-specific paths and endpoints stay out of the cached system prompt.
   HARNESS_SOURCE: 200,
   WEB_SURFACE: 210,
@@ -293,10 +296,18 @@ export interface Config {
  * @returns the rendered prompt, or `''` when all sections are empty.
  */
 export function renderPrompt(assembly: PromptAssembly): string {
-  return assembly.sections
-    .map(section => section.interpolate === false ? section.text : interpolate(section, assembly.variables, 'section'))
-    .filter(text => text.length > 0)
-    .join('\n\n')
+  return renderPromptSections(assembly).map(section => section.text).join('\n\n')
+}
+
+/**
+ * @param assembly - effective sections after the assembly waterfall and complete-prompt selection.
+ * @returns named nonempty contributions in model order, with variables already resolved.
+ */
+export function renderPromptSections(assembly: PromptAssembly): ContextSnapshotSection[] {
+  return assembly.sections.map(section => ({
+    name: section.name,
+    text: section.interpolate === false ? section.text : interpolate(section, assembly.variables, 'section'),
+  })).filter(section => section.text.length > 0)
 }
 
 /**
@@ -382,10 +393,11 @@ function interpolate(
 }
 
 /** Resolve one registered runtime fact without assembling sections or tools. */
-function resolveContext(entry: PromptContext, context: AssembleContext): AssembledContext {
+function resolveContext(entry: PromptContext, context: AssembleContext, admitting: boolean): AssembledContext {
+  const text = entry.admissionOnly === true && !admitting ? '' : entry.text
   return {
     name: entry.name,
-    text: typeof entry.text === 'function' ? entry.text(context) : entry.text,
+    text: typeof text === 'function' ? text(context) : text,
     ...entry.interpolate !== undefined ? { interpolate: entry.interpolate } : {},
   }
 }
@@ -594,14 +606,14 @@ export class SystemPrompt extends Service {
       const provider = providers.get(accepted.name)
       required.delete(accepted.name)
       if (suppressed && provider?.required !== true) continue
-      contexts.push(provider === undefined ? accepted : resolveContext(provider, context))
+      contexts.push(provider === undefined ? accepted : resolveContext(provider, context, true))
     }
     for (const provider of required.values()) {
       const index = contexts.findIndex((entry) => {
         const next = providers.get(entry.name)
         return next !== undefined && next.order > provider.order
       })
-      contexts.splice(index < 0 ? contexts.length : index, 0, resolveContext(provider, context))
+      contexts.splice(index < 0 ? contexts.length : index, 0, resolveContext(provider, context, true))
     }
     return { ...assembly, contexts }
   }
@@ -676,7 +688,7 @@ export class SystemPrompt extends Service {
       contexts: [...contextByName.values()]
         .filter(entry => !runtimeContextSuppressed || entry.required === true)
         .sort((a, b) => a.order - b.order)
-        .map(entry => resolveContext(entry, context)),
+        .map(entry => resolveContext(entry, context, false)),
       variables,
     }
     const transformed = await this.ctx.waterfall(

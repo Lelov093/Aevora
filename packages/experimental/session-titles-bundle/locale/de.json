@@ -2,6 +2,6 @@
   "meta": {
     "title": "Konversationsfolgende Titel",
     "description": "Aktualisieren Sie die Sitzungstitel, wenn neue menschliche Eingabeaufforderungen eintreffen.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

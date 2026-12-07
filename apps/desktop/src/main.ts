@@ -27,6 +27,8 @@ import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError 
 import { DesktopPlatformView, PLATFORM_IPC, platformBounds } from './platform-view.ts'
 import { installDesktopFileDrag } from './file-drag.ts'
 import { installDesktopDirectoryPicker } from './directory-picker.ts'
+import { DesktopExternalObservation } from './external-observation.ts'
+import { openExternalWindowProvider } from './external-window-provider.ts'
 import { installMicrophonePermissions } from './microphone-permissions.ts'
 import { DesktopBackendController } from './backend-controller.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
@@ -59,6 +61,8 @@ import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
+import { DesktopPetWindow } from './pet-window.ts'
+import { petSessionCopy } from './pet-copy.ts'
 
 let focusPrimaryWindow = (): void => {}
 let stopForRecovery = async (): Promise<void> => {}
@@ -324,6 +328,7 @@ async function main(): Promise<void> {
     ? developmentPrimaryRuntime()
     : join(process.resourcesPath, 'runtime', 'primary-runtime')
   const activeProject = paths.profile
+  const externalObservation = new DesktopExternalObservation(openExternalWindowProvider)
   const manager = new DesktopProjectManager(paths, resources)
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
@@ -458,12 +463,51 @@ async function main(): Promise<void> {
   const platformView = new DesktopPlatformView(join(app.getAppPath(), 'lib', 'preload-platform-account.cjs'),
     () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin',
     owner => isMandatory() || updateOverlays.input(owner).blocked)
+  const canOpenPet = (): boolean => {
+    const owner = mainWindow
+    return enteredWorkspace && backend.state.phase === 'ready' && !quitting && !shuttingDown && !sessionEnding
+      && !isMandatory() && updateState.phase !== 'installing' && owner !== undefined && !owner.isDestroyed()
+      && !updateOverlays.input(owner).blocked
+  }
+  const petWindow = process.platform === 'win32' ? new DesktopPetWindow({
+    preload: fileURLToPath(new URL('./preload-pet.cjs', import.meta.url)),
+    userData: app.getPath('userData'),
+    available: canOpenPet,
+    locale: currentDesktopLocale,
+    returnToMain: () => { focusPrimaryWindow() },
+    assertPrimarySender: assertProductSender,
+    readinessChanged: () => { tray?.relabel() },
+  }) : undefined
+  const openDesktopPet = async (): Promise<boolean> => {
+    try { return await petWindow?.open() === true }
+    catch (error) {
+      console.warn('desktop pet: could not create window', error)
+      return false
+    }
+  }
   const backend = new DesktopBackendController((onFailure) => {
     const hostInspectPort = developmentHostInspectPort(development)
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
       hostInspectPort, { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() }, onFailure,
       primaryRuntime,
-      resources, (next) => { platformView.setSession(next) })
+      resources, (next) => { platformView.setSession(next) }, async (detail, signal) => {
+        const owner = mainWindow
+        if (quitting || owner === undefined || owner.isDestroyed() || !owner.isVisible() || !owner.isFocused()
+          || !owner.webContents.getURL().startsWith(applicationUrl) || isMandatory() || updateOverlays.input(owner).blocked) return 'unavailable'
+        const messages = currentDesktopLocale().messages
+        const { response } = await dialog.showMessageBox(owner, {
+          type: 'warning', title: messages.externalApprovalTitle, message: messages.externalApprovalTitle, detail,
+          buttons: [messages.cancel, messages.externalApprovalAllow], defaultId: 0, cancelId: 0, noLink: true, signal,
+        })
+        if (signal.aborted || isQuitting() || owner !== currentMainWindow() || owner.isDestroyed()
+          || !owner.webContents.getURL().startsWith(applicationUrl)) return 'cancelled'
+        return response === 1 ? 'allowed-once' : 'rejected'
+      }, (available) => { externalObservation.setAvailable(available) }, (message) => {
+        if (petWindow === undefined) return
+        void petWindow.presentCompanionMessage(message).catch((error: unknown) => {
+          console.warn('desktop pet: could not show committed companion message', message.id, error)
+        })
+      })
     return {
       start: async () => {
         const ready = await host.start()
@@ -507,10 +551,19 @@ async function main(): Promise<void> {
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
+      prepareKeyFrame: host.prepareKeyFrame.bind(host),
+      retainKeyFrame: host.retainKeyFrame.bind(host),
+      cancelKeyFrame: host.cancelKeyFrame.bind(host),
+      prepareKeyFrameModel: host.prepareKeyFrameModel.bind(host),
+      sendKeyFrame: host.sendKeyFrame.bind(host),
+      cancelKeyFrameModel: host.cancelKeyFrameModel.bind(host),
+      textCompanionship: host.textCompanionship.bind(host),
     }
   }, (state) => {
+    if (state.phase !== 'ready') petWindow?.close()
     if (state.phase === 'error') reportFatal(state.failure, 'host')
     else if (!shuttingDown) backendReady = state.phase === 'ready'
+    tray?.relabel()
   })
 
   const updateErrors = new WeakMap<DesktopUpdateState, Promise<void>>()
@@ -567,7 +620,10 @@ async function main(): Promise<void> {
     if (backend.host === undefined || welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
     return welcomeBackend.read()
   }
-  stopForRecovery = () => backend.close()
+  stopForRecovery = () => {
+    petWindow?.close()
+    return backend.close()
+  }
 
   const reconcileBackend = (): Promise<void> => {
     startup ??= (async () => {
@@ -625,6 +681,7 @@ async function main(): Promise<void> {
         await disposeFileDrag().catch((error: unknown) => { console.error(error) })
         requireCleanStop = true
         updateStopFailure = undefined
+        await externalObservation.close()
         await backend.stop()
         updateStoppedHost = true
         // The backend's async cleanup callback can assign this after the reset above.
@@ -685,6 +742,7 @@ async function main(): Promise<void> {
     return Promise.resolve(new Response(null, { status: 404 }))
   })
 
+  app.on('before-quit', () => { externalObservation.stop() })
   installDesktopDirectoryPicker(() => mainWindow)
   installMicrophonePermissions(session.defaultSession, () => mainWindow?.webContents)
   const shortcuts = installDesktopShortcuts(() => mainWindow, app.getPath('userData'),
@@ -715,6 +773,10 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return browserGuests.release(event.sender, lease)
   })
+  if (petWindow !== undefined) ipcMain.handle(DESKTOP_IPC.petOpen, (event) => {
+    assertProductSender(event)
+    return openDesktopPet()
+  })
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://127.0.0.1/*', 'wss://127.0.0.1/*'] }, (details, callback) => {
     if (hostUrl === undefined || hostCookie === undefined || details.webContentsId !== mainWindow?.webContents.id) {
@@ -734,6 +796,187 @@ async function main(): Promise<void> {
     if (owner === undefined || event.sender !== owner.webContents || event.senderFrame !== owner.webContents.mainFrame
       || !event.senderFrame.url.startsWith('dsh-app://app/')) throw new Error('Rejected Platform command')
     return owner
+  }
+  if (process.platform === 'win32') {
+    const confirmObservation = async (owner: BrowserWindow,
+      purpose: 'window' | 'audio' | 'key-frame' | 'tab-frame' | 'retain-frame' | 'send-frame' | 'read-text' | 'read-playback'
+        | 'review-playback' | 'ask-text',
+      label: string, signal: AbortSignal): Promise<boolean> => {
+      if (quitting || owner.isDestroyed() || !owner.isFocused() || isMandatory() || updateOverlays.input(owner).blocked) return false
+      const { id: locale, messages } = currentDesktopLocale()
+      const companionCopy = petSessionCopy(locale)
+      const message = {
+        window: messages.externalObservationQuestion,
+        audio: messages.externalTabAudioQuestion,
+        'key-frame': messages.externalKeyFrameQuestion,
+        'tab-frame': companionCopy.tabFrameConsent,
+        'retain-frame': messages.externalKeyFrameRetainQuestion,
+        'send-frame': messages.externalKeyFrameModelQuestion,
+        'read-text': companionCopy.textReadConsent,
+        'read-playback': companionCopy.playbackReadConsent,
+        'review-playback': companionCopy.playbackReviewConsent,
+        'ask-text': companionCopy.textAskConsent,
+      }[purpose]
+      const { response } = await dialog.showMessageBox(owner, {
+        type: 'question', title: messages.externalApprovalTitle, message, detail: label,
+        buttons: [messages.cancel, messages.externalApprovalAllow], defaultId: 0, cancelId: 0, noLink: true, signal,
+      })
+      return response === 1 && !signal.aborted && !owner.isDestroyed() && owner === mainWindow
+        && owner.isFocused() && owner.webContents.getURL().startsWith(applicationUrl)
+    }
+    ipcMain.handle(DESKTOP_IPC.observationList, (event) => {
+      assertMainApplication(event)
+      return externalObservation.list()
+    })
+    ipcMain.handle(DESKTOP_IPC.observationStart, (event, id: unknown) => {
+      const owner = assertMainApplication(event)
+      if (typeof id !== 'string') return false
+      return externalObservation.start(id, (label, signal) => confirmObservation(owner, 'window', label, signal))
+    })
+    ipcMain.handle(DESKTOP_IPC.observationStop, (event) => {
+      assertMainApplication(event)
+      externalObservation.stop()
+    })
+    ipcMain.handle(DESKTOP_IPC.observationState, (event) => {
+      assertMainApplication(event)
+      return externalObservation.state()
+    })
+    const validView = (value: unknown): value is string => typeof value === 'string'
+      && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(value)
+    const observationLabel = (value: string): string => value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 240)
+    ipcMain.handle(DESKTOP_IPC.edgeTabFrame, (event, id: unknown, videoId: unknown) => {
+      const owner = assertMainApplication(event)
+      if (typeof id !== 'string' || typeof videoId !== 'string' || !/^\d{16,21}$/u.test(videoId) || !owner.isFocused()) return null
+      return externalObservation.requestEdgeTabFrame(id, videoId, (label, signal) => confirmObservation(owner, 'tab-frame',
+        `${observationLabel(label)}\nhttps://www.douyin.com/video/${videoId}`, signal))
+    })
+    ipcMain.handle(DESKTOP_IPC.edgeReviewStart, (event, id: unknown, sessionId: unknown, videoId: unknown, summary: unknown) => {
+      const owner = assertMainApplication(event)
+      if (typeof id !== 'string' || typeof sessionId !== 'string' || !/^[^\s/\\]{1,256}$/u.test(sessionId)
+        || typeof videoId !== 'string' || !/^\d{16,21}$/u.test(videoId) || typeof summary !== 'string'
+        || !summary.trim() || summary.length > 80 || /[\p{C}\p{Zl}\p{Zp}]/u.test(summary) || !owner.isFocused()) return false
+      const speaker = (message: { readonly id: string; readonly sessionId: string; readonly summary: string } | null): void => {
+        if (!owner.isDestroyed() && owner === mainWindow && owner.webContents.getURL().startsWith(applicationUrl)) {
+          owner.webContents.send(DESKTOP_IPC.edgeReviewSpeech, message)
+        }
+      }
+      return externalObservation.startEdgeReview(id, videoId, (label, signal) => confirmObservation(owner, 'review-playback',
+        `${observationLabel(label)}\n${sessionId}\nhttps://www.douyin.com/video/${videoId}\n\n${summary}`, signal), () => {
+        speaker({ id, sessionId, summary })
+        return () => { speaker(null) }
+      })
+    })
+    ipcMain.handle(DESKTOP_IPC.edgeReviewState, (event) => {
+      assertMainApplication(event)
+      return externalObservation.readEdgeReview()
+    })
+    ipcMain.handle(DESKTOP_IPC.edgeReviewStop, (event) => {
+      assertMainApplication(event)
+      externalObservation.stopEdgeReview()
+    })
+    ipcMain.handle(DESKTOP_IPC.textCompanionStart, (event, viewId: unknown, id: unknown, sessionId: unknown) => {
+      const owner = assertMainApplication(event)
+      const host = backend.host
+      if (!validView(viewId) || typeof id !== 'string' || typeof sessionId !== 'string' || host === undefined
+        || !/^[^\s/\\]{1,256}$/u.test(sessionId) || !owner.isFocused()) return false
+      return externalObservation.startTextCompanion(viewId, id, sessionId, host.textCompanionship(), (label, title, signal, edge) =>
+        confirmObservation(owner, edge ? 'read-playback' : 'read-text',
+          `${observationLabel(title)} (${sessionId})\n${observationLabel(label)}`, signal))
+    })
+    ipcMain.handle(DESKTOP_IPC.textCompanionState, (event, viewId: unknown) => {
+      assertMainApplication(event)
+      return validView(viewId) ? externalObservation.textState(viewId) : { phase: 'idle' }
+    })
+    ipcMain.handle(DESKTOP_IPC.textCompanionPause, (event, viewId: unknown) => {
+      assertMainApplication(event)
+      if (validView(viewId)) externalObservation.pauseTextCompanion(viewId)
+    })
+    ipcMain.handle(DESKTOP_IPC.textCompanionStop, (event, viewId: unknown) => {
+      assertMainApplication(event)
+      if (validView(viewId)) externalObservation.stopTextCompanion(viewId)
+    })
+    ipcMain.handle(DESKTOP_IPC.textCompanionAsk, (event, viewId: unknown, question: unknown) => {
+      const owner = assertMainApplication(event)
+      if (!validView(viewId) || typeof question !== 'string' || question.length > 512 || !owner.isFocused()) return 'unavailable'
+      const text = question.trim()
+      return externalObservation.askTextCompanion(viewId, text, ({ title, model, evidence }, sessionId, signal) =>
+        confirmObservation(owner, 'ask-text',
+          `${observationLabel(title)} (${observationLabel(sessionId)})\n${observationLabel(model ?? '')}\n\n${text}\n\n${evidence ?? ''}`, signal))
+    })
+    ipcMain.handle(DESKTOP_IPC.observationPairAudio, (event) => {
+      const owner = assertMainApplication(event)
+      return externalObservation.pairAudio((label, signal) => confirmObservation(owner, 'audio', label, signal))
+    })
+    ipcMain.handle(DESKTOP_IPC.observationStopAudio, (event) => {
+      assertMainApplication(event)
+      externalObservation.stopAudio()
+    })
+    ipcMain.handle(DESKTOP_IPC.observationKeyFrameRequest, (event, id: unknown) => {
+      const owner = assertMainApplication(event)
+      if (typeof id !== 'string') return false
+      return externalObservation.requestKeyFrame(id, (label, signal) => confirmObservation(owner, 'key-frame', label, signal))
+    })
+    ipcMain.handle(DESKTOP_IPC.observationKeyFrameRead, (event, id: unknown) => {
+      const owner = assertMainApplication(event)
+      if (typeof id !== 'string' || !owner.isFocused() || isMandatory() || updateOverlays.input(owner).blocked) return null
+      return externalObservation.readKeyFrame(id)
+    })
+    ipcMain.handle(DESKTOP_IPC.observationKeyFrameDiscard, (event) => {
+      assertMainApplication(event)
+      externalObservation.discardKeyFrame()
+    })
+    ipcMain.handle(DESKTOP_IPC.observationKeyFrameRetain, (event, id: unknown, sessionId: unknown) => {
+      const owner = assertMainApplication(event)
+      const host = backend.host
+      if (typeof id !== 'string' || typeof sessionId !== 'string' || host === undefined
+        || !owner.isFocused() || isMandatory() || updateOverlays.input(owner).blocked) return { status: 'unavailable' }
+      return externalObservation.retainKeyFrame(id, {
+        prepare: (frameId, capturedAt, signal) => host.prepareKeyFrame(frameId, capturedAt, sessionId, signal),
+        confirm: (window, title, signal) => confirmObservation(owner, 'retain-frame',
+          `${title.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 200)} (${sessionId})\n${window.slice(0, 240)}`, signal),
+        commit: (frameId, image, signal) => backend.host === host
+          ? host.retainKeyFrame(frameId, image, signal)
+          : Promise.resolve('unavailable'),
+        cancel: (frameId) => { host.cancelKeyFrame(frameId) },
+      })
+    })
+    let sendingFrame: { readonly id: string; readonly cancellation: AbortController } | undefined
+    ipcMain.handle(DESKTOP_IPC.observationKeyFrameSend, async (event, id: unknown, sessionId: unknown, question: unknown) => {
+      const owner = assertMainApplication(event)
+      const host = backend.host
+      const activation = externalObservation.activation
+      if (typeof id !== 'string' || typeof sessionId !== 'string' || typeof question !== 'string'
+        || question.length > 512 || host === undefined || activation === undefined || sendingFrame !== undefined
+        || !owner.isFocused() || isMandatory() || updateOverlays.input(owner).blocked) return 'unavailable'
+      const cancellation = new AbortController()
+      sendingFrame = { id, cancellation }
+      const signal = AbortSignal.any([activation, cancellation.signal, AbortSignal.timeout(60_000)])
+      const cancel = (): void => { cancellation.abort(); host.cancelKeyFrameModel(id) }
+      owner.once('closed', cancel)
+      let dispatched = false
+      try {
+        const target = await host.prepareKeyFrameModel(id, sessionId, question, signal)
+        if (target === null || signal.aborted) return 'unavailable'
+        const displayLine = (value: string): string => value.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 200)
+        const detail = `${displayLine(target.title)} (${sessionId})\n${displayLine(target.modelLabel)}\n${id}\n\n${question}`
+        if (!await confirmObservation(owner, 'send-frame', detail, signal)) return 'declined'
+        signal.throwIfAborted()
+        if (backend.host !== host) return 'unavailable'
+        dispatched = true
+        return await host.sendKeyFrame(id, signal)
+      } catch (_error: unknown) {
+        return dispatched ? 'unknown' : 'unavailable'
+      } finally {
+        owner.off('closed', cancel)
+        sendingFrame = undefined
+        host.cancelKeyFrameModel(id)
+      }
+    })
+    ipcMain.handle(DESKTOP_IPC.observationKeyFrameModelCancel, (event, id: unknown) => {
+      assertMainApplication(event)
+      if (sendingFrame === undefined || sendingFrame.id !== id) return
+      sendingFrame.cancellation.abort()
+    })
   }
   ipcMain.on(PLATFORM_IPC.bootstrap, (event) => {
     try { event.returnValue = platformView.bootstrap(event) }
@@ -924,11 +1167,21 @@ async function main(): Promise<void> {
   }
   refreshApplicationMenu()
   const trayIconPath = development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
-  if (process.platform === 'win32') {
+  if (petWindow !== undefined) {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {
       tray = new DesktopTray({ iconPath: trayIconPath, locale: currentDesktopLocale,
-        open: () => { focusPrimaryWindow() }, quit: () => { app.quit() } })
+        open: () => { focusPrimaryWindow() }, quit: () => { app.quit() },
+        pet: {
+          visible: () => petWindow.ready,
+          available: canOpenPet,
+          open: () => {
+            void openDesktopPet().then(async (opened) => {
+              if (opened || !petWindow.ready || !canOpenPet()) return
+              await dialog.showMessageBox({ type: 'error', message: currentDesktopLocale().messages.petOpenFailed })
+            }).catch((error: unknown) => { console.error(error) })
+          },
+        } })
     } catch (error) { console.warn('desktop tray: unavailable', error) }
   }
   const backgroundNotice = process.platform === 'win32'
@@ -1032,7 +1285,19 @@ async function main(): Promise<void> {
       window.on('focus', () => { sessionEnding = false })
       window.on('show', () => { sessionEnding = false })
     }
-    window.on('closed', () => { if (mainWindow === window) mainWindow = undefined })
+    const stopObservation = (): void => { if (mainWindow === window) externalObservation.stop() }
+    window.on('hide', stopObservation)
+    window.on('closed', () => {
+      stopObservation()
+      if (mainWindow === window) {
+        mainWindow = undefined
+        petWindow?.disconnectPrimary()
+        petWindow?.close()
+      }
+    })
+    window.webContents.on('did-navigate', stopObservation)
+    window.webContents.on('did-navigate', () => { if (mainWindow === window) petWindow?.disconnectPrimary() })
+    window.webContents.on('render-process-gone', stopObservation)
     window.webContents.on('console-message', (details) => {
       if (details.level !== 'error') return
       rendererConsole.push(`${details.sourceId}:${String(details.lineNumber)} ${details.message}`)
@@ -1047,6 +1312,7 @@ async function main(): Promise<void> {
     })
     window.webContents.on('render-process-gone', (_event, details) => {
       navigation = undefined
+      if (mainWindow === window) petWindow?.disconnectPrimary()
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {
         reportFatal(new Error(`Desktop renderer exited: ${details.reason}`), 'renderer')
       }
@@ -1061,6 +1327,7 @@ async function main(): Promise<void> {
     if (activate) window.show()
     else window.showInactive()
     enteredWorkspace = true
+    tray?.relabel()
     if (raiseAfterUpdate) {
       raiseAfterUpdate = false
       window.moveTop()
@@ -1115,15 +1382,17 @@ async function main(): Promise<void> {
     quitConfirmation.dispose()
     backgroundNotice?.dispose()
     tray?.dispose()
+    const petClosed = petWindow?.dispose()
     stopAccount?.()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
     updateSchedule.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
-    void Promise.all([Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()), backend.close(),
+    void Promise.all([Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()), backend.close(), petClosed,
       // A Platform cleanup failure is logged without cutting the remaining Host shutdown short.
       platformView.dispose().catch((error: unknown) => { console.error(error) }),
-      disposeFileDrag().catch((error: unknown) => { console.error(error) })])
+      disposeFileDrag().catch((error: unknown) => { console.error(error) }),
+      externalObservation.close().catch((error: unknown) => { console.error(error) })])
       .catch((error: unknown) => { console.error(error) }).finally(() => { app.quit() })
   }
   app.on('before-quit', (event) => {
@@ -1133,6 +1402,7 @@ async function main(): Promise<void> {
       backgroundNotice?.dispose()
       updateJournal?.action('quit-requested')
       tray?.dispose()
+      void petWindow?.dispose()
       updateDialog.dispose()
       mandatoryUI?.dispose()
       // Installation preparation already awaited Platform storage cleanup.
@@ -1167,10 +1437,12 @@ async function main(): Promise<void> {
     }, (state) => {
       if (state.error !== 'authentication-required') policyAuthenticationQueued = false
       if (state.blocking) {
+        petWindow?.close()
         for (const controller of ordinaryDialogs) controller.abort()
         if (!wasBlocking) updateDialog.cancel()
       }
       mandatoryUI?.sync()
+      if (state.blocking !== wasBlocking) tray?.relabel()
       if (state.blocking && !wasBlocking) void updateSchedule.check(false, true).catch((error: unknown) => { console.error(error) })
       wasBlocking = state.blocking
     }, policyAuth?.request, () => desktopClientMetadata(locale.id))

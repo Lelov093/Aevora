@@ -19,7 +19,7 @@ import { authorizeUrlWithTheme } from './authorize-url.ts'
 import { BrowserLogin } from './browser-login.ts'
 import { AccountOnboarding } from './AccountOnboarding.tsx'
 import { AccountPlatformHost, type AccountPlatformHostInjected } from './AccountPlatformHost.tsx'
-import { AccountMenu } from './AccountMenu.tsx'
+import { AccountMenu, type AccountMenuProps } from './AccountMenu.tsx'
 import { createPlatformPages, type PlatformPages } from './platform-pages.ts'
 import { AccountSection, type AccountSnapshot, type AccountSectionInjected } from './AccountSection.tsx'
 import { createBonusNoticeController } from './bonus-notices.ts'
@@ -46,6 +46,13 @@ export const inject = ['slots', 'locale', 'remote', 'remote.account', 'remote.se
 /** Register account UI in Desktop and plain Web clients. @param ctx - client plugin context. */
 export function apply(ctx: Context): void {
   const desktop = 'dshDesktop' in globalThis
+  const pet = (globalThis as typeof globalThis & { dshDesktop?: {
+    openDesktopPet?: () => Promise<boolean>
+    desktopPet?: Omit<NonNullable<AccountMenuProps['companion']>, 'open'>
+  } }).dshDesktop
+  const openPet = pet?.openDesktopPet
+  const companion = openPet === undefined || pet?.desktopPet?.available === undefined ? undefined
+    : { open: openPet, available: pet.desktopPet.available, subscribeAvailability: pet.desktopPet.subscribeAvailability }
   ctx.effect(() => ctx.locale.register('settings.account', { en, zh, ja, es, fr, de, ru, pt }), 'account: dictionaries')
   const t = ctx.locale.bind('settings.account')
   const page = globalThis as Partial<Record<typeof CONTACT_CONFIG_GLOBAL, unknown>>
@@ -331,7 +338,8 @@ export function apply(ctx: Context): void {
     }, AccountPlatformHost))
   }
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.launcher', () => ctx.slots.register({
-    name: 'settings.launcher', locale: 'settings.account', inject: () => operations,
+    name: 'settings.launcher', locale: 'settings.account',
+    inject: () => ({ ...operations, ...companion === undefined ? {} : { companion } }),
   }, AccountMenu)))
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'account', order: -10, label: () => t('aevora.account.title'),

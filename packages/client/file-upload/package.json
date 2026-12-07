@@ -47,7 +47,10 @@
       "immediately": true
     }
   },
-  "scripts": {},
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  },
   "license": "MIT",
   "files": [
     "locale/*.json",

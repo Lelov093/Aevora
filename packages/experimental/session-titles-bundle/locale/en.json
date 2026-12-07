@@ -2,6 +2,6 @@
   "meta": {
     "title": "Conversation-following titles",
     "description": "Refresh session titles as new human prompts arrive.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

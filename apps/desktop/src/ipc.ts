@@ -4,6 +4,7 @@ import type { DesktopKeyboardApi, DesktopShortcutsApi } from '@deepseek-ai/dsh-c
 import type { IpcMainInvokeEvent } from 'electron'
 import type { DesktopBrowserBridge } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import type { DesktopFileDrag } from '@deepseek-ai/dsh-util-file-drag'
+import type { ExternalObservationBridge } from './external-observation-protocol.ts'
 
 /** IPC channel names kept private to the desktop application bundle. */
 export const DESKTOP_IPC = {
@@ -22,6 +23,40 @@ export const DESKTOP_IPC = {
   browserRelease: 'dsh-desktop:browser-release',
   browserOpenRequested: 'dsh-desktop:browser-open-requested',
   directoryPick: 'dsh-desktop:directory-pick',
+  petOpen: 'dsh-desktop:pet-open',
+  petCopy: 'dsh-desktop:pet-copy',
+  petClose: 'dsh-desktop:pet-close',
+  petConnect: 'dsh-desktop:pet-connect',
+  petCommand: 'dsh-desktop:pet-command',
+  petLayout: 'dsh-desktop:pet-layout',
+  petDrag: 'dsh-desktop:pet-drag',
+  petPlacement: 'dsh-desktop:pet-placement',
+  petEvent: 'dsh-desktop:pet-event',
+  petPrimary: 'dsh-desktop:pet-primary',
+  petPublish: 'dsh-desktop:pet-publish',
+  petSnapshot: 'dsh-desktop:pet-snapshot',
+  observationList: 'dsh-desktop:observation-list',
+  observationStart: 'dsh-desktop:observation-start',
+  observationStop: 'dsh-desktop:observation-stop',
+  observationState: 'dsh-desktop:observation-state',
+  textCompanionStart: 'dsh-desktop:text-companion-start',
+  textCompanionState: 'dsh-desktop:text-companion-state',
+  textCompanionPause: 'dsh-desktop:text-companion-pause',
+  textCompanionStop: 'dsh-desktop:text-companion-stop',
+  textCompanionAsk: 'dsh-desktop:text-companion-ask',
+  observationPairAudio: 'dsh-desktop:observation-pair-audio',
+  observationStopAudio: 'dsh-desktop:observation-stop-audio',
+  observationKeyFrameRequest: 'dsh-desktop:observation-key-frame-request',
+  observationKeyFrameRead: 'dsh-desktop:observation-key-frame-read',
+  observationKeyFrameRetain: 'dsh-desktop:observation-key-frame-retain',
+  observationKeyFrameSend: 'dsh-desktop:observation-key-frame-send',
+  observationKeyFrameModelCancel: 'dsh-desktop:observation-key-frame-model-cancel',
+  observationKeyFrameDiscard: 'dsh-desktop:observation-key-frame-discard',
+  edgeReviewStart: 'dsh-desktop:edge-review-start',
+  edgeTabFrame: 'dsh-desktop:edge-tab-frame',
+  edgeReviewState: 'dsh-desktop:edge-review-state',
+  edgeReviewStop: 'dsh-desktop:edge-review-stop',
+  edgeReviewSpeech: 'dsh-desktop:edge-review-speech',
   fileDragPrepare: 'dsh-desktop:file-drag-prepare',
   fileDragCancel: 'dsh-desktop:file-drag-cancel',
   fileDragStart: 'dsh-desktop:file-drag-start',
@@ -78,6 +113,13 @@ export interface DesktopUpdatePresentation {
 export interface DshDesktopProductApi {
   readonly protocolVersion: 1
   readonly browser: DesktopBrowserBridge
+  /**
+   * Open the Windows desktop pet from the owned application frame. Absent on other platforms.
+   * @returns Whether the pet window is open.
+   */
+  openDesktopPet?(): Promise<boolean>
+  readonly desktopPet?: DesktopPetClientBridge
+  readonly externalObservation?: ExternalObservationBridge
   readonly fileDrag: DesktopFileDrag
   readonly keyboard: DesktopKeyboardApi
   readonly shortcuts: DesktopShortcutsApi
@@ -95,6 +137,54 @@ export interface DshDesktopProductApi {
 
 /** Scheme of Desktop-owned application documents. */
 export const SCHEME = 'dsh-app'
+
+/** Local document allowed to invoke the pet's window actions. */
+export const DESKTOP_PET_PAGE = `${SCHEME}://shell/pet.html`
+
+/** Localized names for the controls of the isolated pet window. */
+export interface DesktopPetCopy {
+  readonly language: string
+  readonly actions: string
+  readonly returnToMain: string
+  readonly close: string
+  readonly session: Readonly<Record<string, string>>
+}
+
+/** Lower controls of the native companion window. */
+export type DesktopPetLayout = 'idle' | 'text' | 'details' | 'voice' | 'collapsed'
+
+/** Durable companion text carried from the local Host to its desktop pet. */
+export interface DesktopCompanionMessage {
+  readonly id: string
+  readonly sessionId: string
+  readonly speaker: string
+  readonly text: string
+}
+
+/** Native placement relative to the pet document, in device-independent pixels. */
+export interface DesktopPetPlacement {
+  readonly avatarX: number
+  readonly avatarY: number
+  readonly dockAbove: boolean
+  readonly panelBelow: boolean
+  readonly panelGap: number
+  readonly panelHeight: number
+}
+
+/** The latest pointer position, the last position to save, or a cancelled gesture. */
+export type DesktopPetDrag = 'move' | 'drop' | 'cancel'
+
+/** Narrow relay between the local pet page and the primary Client's Session services. */
+export interface DesktopPetClientBridge {
+  /** @returns Whether the active Profile has a ready pet controller. */
+  available(): boolean
+  /** @param listener - Entry availability observer. @returns Unsubscribe function. */
+  subscribeAvailability(listener: () => void): () => void
+  /** @param listener - Consumer of events for the current pet window. @returns Unsubscribe function. */
+  subscribe(listener: (id: number, event: unknown) => void): () => void
+  /** @param id - Pet instance receiving the snapshot. @param snapshot - Display data. */
+  publish(id: number, snapshot: object): Promise<void>
+}
 
 /**
  * Reject IPC outside the allowed Desktop document origins.

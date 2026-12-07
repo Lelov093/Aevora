@@ -174,6 +174,7 @@ export class SessionInputShell implements SessionInput {
   /** Revision of the last automatic failure restoration. */
   private failedRestoreRev: number | undefined
   private restoringFailures = false
+  private messageReceipt = 0
   private attachmentFlightSeq = 0
   /** Attachment-only sends retained until admission settles or scope disposal releases their attachments. */
   private readonly attachmentFlights = new Map<number, {
@@ -432,7 +433,11 @@ export class SessionInputShell implements SessionInput {
         this.notifySubmission(submission)
         void this.deps.defaultSink('', attachmentIds, mode, controller.signal).then((outcome) => {
           if (this.disposed || !this.attachmentFlights.delete(flight)) return
-          if (outcome.kind === 'success') return
+          if (outcome.kind === 'success') {
+            this.messageReceipt += 1
+            this.publish()
+            return
+          }
           this.restoreAttachments(attachmentIds)
           if (outcome.text !== undefined) this.notify('error', outcome.text)
         }, (error: unknown) => {
@@ -807,6 +812,7 @@ export class SessionInputShell implements SessionInput {
           return
         }
         this.detachedDrafts.delete(attempt.seq)
+        this.messageReceipt += 1
         this.dispatchRun(({ type: 'sink-settled', attempt, ok: true, outcome }))
       },
       (error: unknown) => {
@@ -944,6 +950,7 @@ export class SessionInputShell implements SessionInput {
       ...(core.claim !== undefined ? { claim: core.claim } : {}),
       occurrences: this.projection.occurrences,
       queue: this.deps.inbox?.getSnapshot()?.['next-turn'] ?? EMPTY_QUEUE,
+      ...(this.messageReceipt > 0 && { messageReceipt: this.messageReceipt }),
     }
   }
 

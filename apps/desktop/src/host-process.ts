@@ -4,6 +4,8 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { desktopNodeEnvironment } from './node-environment.ts'
+import type { ExternalWindowImage, TextCompanionAnswer, TextCompanionHost, TextCompanionRequest } from './external-observation-protocol.ts'
+import type { DesktopCompanionMessage } from './ipc.ts'
 
 interface ReadyEvent {
   readonly type: 'ready'
@@ -23,7 +25,16 @@ interface PlatformSessionEvent {
   readonly session: PlatformSession | null
 }
 
+type InteractiveApprovalRequest = { readonly type: 'interactive-approval'; readonly id: string; readonly detail: string; readonly expiresAt: number }
+type InteractiveApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
+
 type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | { readonly type: 'shutdown-complete' } | {
+  readonly type: 'aevora-companion-message'
+  readonly message: DesktopCompanionMessage
+} | {
+  readonly type: 'aevora-observation-availability'
+  readonly available: boolean
+} | {
   readonly type: 'file-drag-resource'
   readonly requestId: number
   readonly resource: { readonly path: string; readonly sha256: string; readonly size: number } | null
@@ -39,7 +50,21 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | { reado
   readonly activeTasks: boolean
   readonly scheduledTasks: boolean
   readonly error?: string
-}
+} | {
+  readonly type: 'aevora-key-frame-result'
+  readonly requestId: number
+  readonly status: 'ready' | 'unavailable' | 'retained' | 'unknown' | 'accepted'
+  readonly title?: string
+  readonly modelLabel?: string
+  readonly error?: never
+} | ({ readonly type: 'aevora-text-companion-result'; readonly requestId: number; readonly error?: never } & TextCompanionAnswer)
+  | InteractiveApprovalRequest | { readonly type: 'interactive-approval-cancel'; readonly id: string }
+
+type KeyFrameHostRequest =
+  | { readonly type: 'aevora-key-frame-prepare'; readonly frameId: string; readonly sessionId: string; readonly capturedAt: number }
+  | ({ readonly type: 'aevora-key-frame-retain'; readonly frameId: string } & ExternalWindowImage)
+  | { readonly type: 'aevora-key-frame-prepare-model'; readonly frameId: string; readonly sessionId: string; readonly question: string }
+  | { readonly type: 'aevora-key-frame-send'; readonly frameId: string }
 
 /** Correlated answer to one shell control request. */
 type DesktopHostControlResponse = Extract<DesktopHostEvent, { readonly requestId: number }>
@@ -63,6 +88,17 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
       return true
     case 'ready':
       return typeof candidate.url === 'string'
+    case 'aevora-observation-availability':
+      return typeof candidate.available === 'boolean'
+    case 'aevora-companion-message': {
+      const message = candidate.message
+      return typeof message === 'object' && message !== null
+        && 'id' in message && typeof message.id === 'string' && /^[0-9a-f-]{36}$/u.test(message.id)
+        && ['sessionId', 'speaker', 'text'].every((key) => {
+          const field: unknown = Object.getOwnPropertyDescriptor(message, key)?.value
+          return typeof field === 'string' && field.length > 0 && field.length <= 256
+        })
+    }
     case 'platform-session': {
       const session = candidate.session
       if (session === null) return true
@@ -84,6 +120,12 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     }
     case 'fatal':
       return typeof candidate.message === 'string' && (candidate.diagnostic === undefined || typeof candidate.diagnostic === 'string')
+    case 'interactive-approval':
+      return typeof candidate.id === 'string' && /^[0-9a-f-]{36}$/.test(candidate.id)
+        && typeof candidate.detail === 'string' && candidate.detail.length > 0 && candidate.detail.length <= 2048
+        && typeof candidate.expiresAt === 'number' && Number.isSafeInteger(candidate.expiresAt)
+    case 'interactive-approval-cancel':
+      return typeof candidate.id === 'string' && /^[0-9a-f-]{36}$/.test(candidate.id)
     case 'update-tasks':
       return Number.isSafeInteger(candidate.requestId) && typeof candidate.active === 'boolean'
         && (candidate.error === undefined || typeof candidate.error === 'string')
@@ -97,6 +139,21 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     case 'quit-inspection':
       return Number.isSafeInteger(candidate.requestId) && typeof candidate.activeTasks === 'boolean'
         && typeof candidate.scheduledTasks === 'boolean' && (candidate.error === undefined || typeof candidate.error === 'string')
+    case 'aevora-key-frame-result':
+      return Number.isSafeInteger(candidate.requestId) && candidate.error === undefined
+        && (candidate.status === 'ready'
+          ? typeof candidate.title === 'string' && candidate.title.length > 0
+          && (candidate.modelLabel === undefined || typeof candidate.modelLabel === 'string')
+          : candidate.status === 'unavailable' || candidate.status === 'retained'
+            || candidate.status === 'unknown' || candidate.status === 'accepted')
+    case 'aevora-text-companion-result':
+      return Number.isSafeInteger(candidate.requestId) && candidate.error === undefined
+        && (candidate.status === 'ready'
+          ? typeof candidate.title === 'string' && candidate.title.length > 0
+          && (candidate.model === undefined || typeof candidate.model === 'string')
+          && (candidate.evidence === undefined || typeof candidate.evidence === 'string' && candidate.evidence.length <= 9000)
+          : (candidate.status === 'accepted' || candidate.status === 'unavailable' || candidate.status === 'unknown')
+            && (candidate.comparisonReady === undefined || typeof candidate.comparisonReady === 'boolean'))
     default:
       return false
   }
@@ -160,6 +217,7 @@ export class DesktopHostProcess {
   private failureReported = false
   private stopping = false
   private shutdownCompleted = false
+  private interactiveApproval?: { readonly id: string; readonly controller: AbortController }
   private nextControlId = 1
   private readonly controlRequests = new Map<number, {
     resolve: (response: DesktopHostControlResponse) => void
@@ -177,6 +235,9 @@ export class DesktopHostProcess {
    *   `office-skills` resources fail Host startup.
    * @param packageManager - Bundled pnpm entry and Node launcher directory, scoped to package operations.
    * @param onPlatformSession - Private credential updates for embedded Platform views.
+   * @param confirmInteractive - Confirms an exact action on the owning primary window.
+   * @param onObservationAvailability - Availability of the Profile's observation owner, withdrawn on Host loss.
+   * @param onCompanionMessage - A committed companion message for the local window.
    */
   constructor(
     private readonly node: string,
@@ -189,6 +250,9 @@ export class DesktopHostProcess {
     private readonly packageManager?: { readonly pnpm: string; readonly nodeBin: string },
 
     private readonly onPlatformSession?: (session: PlatformSession | null) => void,
+    private readonly confirmInteractive?: (detail: string, signal: AbortSignal) => Promise<InteractiveApprovalOutcome>,
+    private readonly onObservationAvailability?: (available: boolean) => void,
+    private readonly onCompanionMessage?: (message: DesktopCompanionMessage) => void,
   ) {}
 
   /**
@@ -223,6 +287,16 @@ export class DesktopHostProcess {
       }
       if (message.type === 'ready') this.readyResolve({ url: message.url, injections: message.injections })
       else if (message.type === 'platform-session') this.onPlatformSession?.(message.session)
+      else if (message.type === 'aevora-observation-availability') {
+        this.onObservationAvailability?.(message.available && !this.stopping && !this.failureReported)
+      }
+      else if (message.type === 'aevora-companion-message') {
+        if (!this.stopping && !this.failureReported) this.onCompanionMessage?.(message.message)
+      }
+      else if (message.type === 'interactive-approval') void this.answerInteractive(child, message)
+      else if (message.type === 'interactive-approval-cancel') {
+        if (this.interactiveApproval?.id === message.id) this.interactiveApproval.controller.abort()
+      }
       else if (message.type === 'shutdown-complete') {
         if (this.stopping) this.shutdownCompleted = true
         else this.fail(new Error('dsh desktop host acknowledged an unrequested shutdown'))
@@ -235,6 +309,10 @@ export class DesktopHostProcess {
       }
     })
     child.once('error', (error) => { this.fail(error) })
+    child.once('disconnect', () => {
+      this.interactiveApproval?.controller.abort()
+      this.onObservationAvailability?.(false)
+    })
     this.exitPromise = new Promise<void>((resolve) => {
       child.once('close', (code) => {
         const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
@@ -244,6 +322,27 @@ export class DesktopHostProcess {
       })
     })
     return this.readyPromise
+  }
+
+  private async answerInteractive(child: ChildProcess, request: InteractiveApprovalRequest): Promise<void> {
+    const deadline = request.expiresAt - Date.now()
+    let outcome: InteractiveApprovalOutcome = 'unavailable'
+    if (!this.stopping && !this.failureReported && this.interactiveApproval === undefined && this.confirmInteractive !== undefined
+      && deadline > 0 && deadline <= 2_147_483_647) {
+      const controller = new AbortController()
+      this.interactiveApproval = { id: request.id, controller }
+      const timeout = setTimeout(() => { controller.abort() }, deadline)
+      try {
+        outcome = await this.confirmInteractive(request.detail, controller.signal)
+        if (controller.signal.aborted || Date.now() >= request.expiresAt) outcome = 'cancelled'
+      } catch (_error) {
+        outcome = 'unavailable'
+      } finally {
+        clearTimeout(timeout)
+        delete this.interactiveApproval
+      }
+    }
+    if (child.connected) child.send({ type: 'interactive-approval-result', id: request.id, outcome }, () => { /* The Host observes its deadline or disconnect. */ })
   }
 
   /**
@@ -282,9 +381,112 @@ export class DesktopHostProcess {
     return response.resource
   }
 
+  /**
+   * Reserve one frame for the live Session before presenting native approval.
+   * @param frameId - immutable Desktop preview.
+   * @param capturedAt - capture time in epoch milliseconds.
+   * @param sessionId - selected ordinary Session.
+   * @param signal - preview and confirmation lifetime.
+   * @returns Host display title, or null if the destination is unavailable.
+   */
+  async prepareKeyFrame(frameId: string, capturedAt: number, sessionId: string, signal: AbortSignal): Promise<string | null> {
+    const answer = await this.control({ type: 'aevora-key-frame-prepare', frameId, sessionId, capturedAt },
+      2_000, 'Session unavailable for a key frame', 'key frame', signal)
+    return answer.type === 'aevora-key-frame-result' && answer.status === 'ready' ? answer.title ?? null : null
+  }
+
+  /**
+   * Submit the prepared frame after the native retain decision.
+   * @param frameId - exact frame that was prepared and approved.
+   * @param image - bytes held by the shell for that frame.
+   * @param signal - preview lifetime.
+   * @returns Host retention outcome. A missing acknowledgment rejects with unknown outcome.
+   */
+  async retainKeyFrame(frameId: string, image: ExternalWindowImage, signal: AbortSignal): Promise<'retained' | 'unavailable' | 'unknown'> {
+    const answer = await this.control({ type: 'aevora-key-frame-retain', frameId, ...image },
+      10_000, 'Key frame retention could not be confirmed', 'key frame', signal)
+    return answer.type === 'aevora-key-frame-result' && answer.status !== 'ready' && answer.status !== 'accepted'
+      ? answer.status : 'unknown'
+  }
+
+  /**
+   * Release a prepared frame or revoke its uncommitted use.
+   * @param frameId - opaque Desktop preview id.
+   */
+  cancelKeyFrame(frameId: string): void {
+    const child = this.child
+    if (child?.connected) child.send({ type: 'aevora-key-frame-cancel', frameId }, () => {
+      // Disconnect and preview expiry revoke the Host reservation independently.
+    })
+  }
+
+  /**
+   * Resolve a retained frame's live Session and selected model before native approval.
+   * @param frameId - retained frame operation id.
+   * @param sessionId - selected Session.
+   * @param question - exact submitted question.
+   * @param signal - lifetime of the approval request.
+   * @returns canonical Session and model names, or null if the request is unavailable.
+   */
+  async prepareKeyFrameModel(frameId: string, sessionId: string, question: string, signal: AbortSignal): Promise<{
+    readonly title: string
+    readonly modelLabel: string
+  } | null> {
+    const answer = await this.control({ type: 'aevora-key-frame-prepare-model', frameId, sessionId, question },
+      2_000, 'The retained frame is unavailable', 'key frame model', signal)
+    return answer.type === 'aevora-key-frame-result' && answer.status === 'ready'
+      && answer.title !== undefined && answer.modelLabel !== undefined
+      ? { title: answer.title, modelLabel: answer.modelLabel } : null
+  }
+
+  /**
+   * Admit the exact approved frame and question to the ordinary Session inbox.
+   * @param frameId - prepared and approved operation.
+   * @param signal - approval request lifetime.
+   * @returns native inbox acknowledgment, or the reason it could not be established.
+   */
+  async sendKeyFrame(frameId: string, signal: AbortSignal): Promise<'accepted' | 'unavailable' | 'unknown'> {
+    const answer = await this.control({ type: 'aevora-key-frame-send', frameId },
+      12_000, 'Key-frame prompt admission could not be confirmed', 'key frame model', signal)
+    return answer.type === 'aevora-key-frame-result' && answer.status !== 'ready' && answer.status !== 'retained'
+      ? answer.status : 'unknown'
+  }
+
+  /**
+   * Revoke an in-progress model approval for one retained frame.
+   * @param frameId - prepared operation identity.
+   */
+  cancelKeyFrameModel(frameId: string): void {
+    const child = this.child
+    if (child?.connected) child.send({ type: 'aevora-key-frame-cancel-model', frameId }, () => {
+      // The Host also revokes pending approval on expiry or disconnect.
+    })
+  }
+
+  /** @returns The text companionship controls bound to this exact child process. */
+  textCompanionship(): TextCompanionHost {
+    return {
+      request: async (request, signal) => {
+        const deadline = request.action === 'send-question' ? 12_000 : 4_000
+        const response = await this.control({ type: 'aevora-text-companion', ...request }, deadline,
+          'Window companionship could not be confirmed', 'window companionship', signal)
+        return response.type === 'aevora-text-companion-result' ? response : { status: 'unknown' }
+      },
+      release: (activityId, action) => { this.releaseTextCompanionship(activityId, action) },
+    }
+  }
+
+  private releaseTextCompanionship(activityId: string, action: Parameters<TextCompanionHost['release']>[1]): void {
+    const child = this.child
+    if (child?.connected) child.send({ type: 'aevora-text-companion-release', activityId, action }, () => {
+      // The Host also revokes the activity on expiry, unload, or disconnect.
+    })
+  }
+
   private async control(
     request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' } | { readonly type: 'quit-inspection' }
-      | { readonly type: 'file-drag-resource'; readonly address: string },
+      | { readonly type: 'file-drag-resource'; readonly address: string } | KeyFrameHostRequest
+      | ({ readonly type: 'aevora-text-companion' } & TextCompanionRequest),
     deadlineMs: number, deadlineMessage: string, operation: string, signal?: AbortSignal,
   ): Promise<DesktopHostControlResponse> {
     const child = this.child
@@ -298,6 +500,15 @@ export class DesktopHostProcess {
       if (request.type === 'file-drag-resource' && child.connected) child.send({ type: 'file-drag-cancel', requestId }, (_error) => {
         // The request still rejects locally if the Host has disconnected.
       })
+      if (request.type === 'aevora-key-frame-prepare-model' || request.type === 'aevora-key-frame-send') {
+        this.cancelKeyFrameModel(request.frameId)
+      } else if ('frameId' in request) {
+        this.cancelKeyFrame(request.frameId)
+      }
+      if (request.type === 'aevora-text-companion') {
+        this.releaseTextCompanionship(request.activityId, request.action === 'sample' ? 'pause'
+          : request.action === 'prepare-question' || request.action === 'send-question' ? 'cancel-question' : 'stop')
+      }
       const reason: unknown = signal?.reason
       this.controlRequests.get(requestId)?.reject(reason instanceof Error ? reason : new Error(deadlineMessage))
     }
@@ -325,7 +536,9 @@ export class DesktopHostProcess {
     const child = this.child
     if (child === undefined) return
     this.stopping = true
+    this.interactiveApproval?.controller.abort()
     this.onPlatformSession?.(null)
+    this.onObservationAvailability?.(false)
     if (child.connected) child.send({ type: 'shutdown' }, (error) => { if (error !== null) this.fail(error) })
     const exited = this.exitPromise ?? Promise.resolve()
     const graceful = await exitsWithin(exited, 10_000)
@@ -344,7 +557,9 @@ export class DesktopHostProcess {
   }
 
   private fail(error: Error): void {
+    this.interactiveApproval?.controller.abort()
     this.onPlatformSession?.(null)
+    this.onObservationAvailability?.(false)
     this.readyReject(error)
     for (const request of this.controlRequests.values()) request.reject(error)
     this.controlRequests.clear()

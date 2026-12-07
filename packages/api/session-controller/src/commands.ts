@@ -4,7 +4,7 @@ import { modelAvailable } from './catalog.ts'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Agent, ModelSelection as AgentModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Agent, ModelSelection as AgentModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
 import type {
   AttachmentAdmissionPart, ImageAttachmentRef,
@@ -15,6 +15,7 @@ import {
   ReasoningEffortId, assistantStreamChunks, createUserMessage, freezeMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-tools'
 import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
@@ -24,7 +25,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { promptGuard } from './prompt-guard.ts'
+import { approvedImagePrefix, approvedImageRequest, approvedImageRetirement, promptGuard } from './prompt-guard.ts'
 import {
   ApiSessionAgentController,
   ApiSessionCwdConflict,
@@ -54,6 +55,25 @@ import type {
   SessionUpdateQueueValue,
   SessionRequestId,
 } from './types.ts'
+
+/** Host-owned receiver and model for one independently approved stored image. */
+export interface ApprovedImageAdmission {
+  readonly agent: Agent
+  readonly selection: Readonly<AgentModelSelection>
+  readonly attachment: ImageAttachmentRef
+  readonly signal: AbortSignal
+}
+
+interface ActiveImageAdmission {
+  readonly requestId: SessionRequestId
+  readonly approval: ApprovedImageAdmission
+  readonly releaseTools: () => void
+}
+
+function sameSelection(current: Readonly<AgentModelSelection> | undefined, expected: Readonly<AgentModelSelection>): boolean {
+  return current?.provider === expected.provider && current.model === expected.model
+    && current.reasoningEffort === expected.reasoningEffort
+}
 
 type PromptContentCandidate =
   | SessionPromptRequest['content'][number]
@@ -87,11 +107,77 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
 /** Implements Session business commands delegated by the Session Controller Remote service. */
 export class SessionCommandController {
   private promptGuard: ProjectionHandle<{ readonly userSeq: SessionSeq | null }> | undefined
+  private readonly imageApprovals = new WeakMap<Agent, ActiveImageAdmission>()
+  private readonly imageSteps = new WeakMap<Agent, {
+    readonly turn: number
+    readonly step: number
+    readonly permit: ActiveImageAdmission
+    streamed: boolean
+  }>()
 
   /** Register the native conditional-admission reader before exposing prompt().
    * @returns after the required Session projection is available.
    */
-  async initialize(): Promise<void> { this.promptGuard = await this.ctx.sessionProjections.register(promptGuard) }
+  async initialize(): Promise<void> {
+    this.promptGuard = await this.ctx.sessionProjections.register(promptGuard)
+    const retirement = await this.ctx.sessionProjections.register(approvedImageRetirement)
+    const retireImage = (agent: Agent): void => {
+      const pending = retirement.stateOf(agent.session)
+      if (pending === null || !agent.session.surface.nodes.includes(pending.seq)) return
+      const { seq, requestId, text } = pending
+      const message = createUserMessage({
+        content: [
+          ...text.map(value => ({ type: 'text' as const, text: value })),
+          { type: 'text', text: '[Previously approved window frame omitted. Ask before using an image again.]' },
+        ],
+        source: { kind: 'user', rpcId: brandString<SessionRequestId>(requestId) },
+      })
+      agent.session.append('user/message', message, {
+        surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq],
+      })
+    }
+    this.ctx.on('agent/pre-step', async ({ agent, messages, modelSelection, turn, step }, next) => {
+      retireImage(agent)
+      const permit = this.imageApprovals.get(agent)
+      const decision = await this.claimApprovedImage(agent, messages, modelSelection, next)
+      if (permit !== undefined && decision.kind === 'enter'
+        && decision.messages.some(message => approvedImageRequest(message) !== undefined)) {
+        this.imageSteps.set(agent, { turn, step, permit, streamed: false })
+        return { ...decision, startsRequestSeries: true }
+      }
+      return decision
+    })
+    this.ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+      if (frame.type !== 'end') return
+      if (frame.outcome.kind === 'committed') retireImage(agent)
+      this.imageSteps.get(agent)?.permit.releaseTools()
+    })
+    this.ctx.on('llm/stream', (options, next) => {
+      const protectedInput = options.messages.find(message => message.role === 'user' && 'source' in message
+        && approvedImageRequest(message) !== undefined && message.content.some(part => part.type === 'image'))
+      if (protectedInput?.role !== 'user' || !('source' in protectedInput)) return next()
+      const agent = options.sessionId === undefined ? undefined : this.ctx.agents.get(options.sessionId)
+      const step = agent === undefined ? undefined : this.imageSteps.get(agent)
+      const images = options.messages.flatMap(message => message.content.flatMap(part =>
+        part.type === 'image' && part.offloaded !== true ? [part.attachment.attachmentId] : []))
+      if (step === undefined || step.streamed || step.permit.approval.signal.aborted
+        || approvedImageRequest(protectedInput) !== step.permit.requestId
+        || !sameSelection(options, step.permit.approval.selection)
+        || images.length !== 1 || images[0] !== step.permit.approval.attachment.attachmentId
+        || (options.tools?.length ?? 0) > 0 || (options.toolHistory?.tools.length ?? 0) > 0) {
+        throw new Error('The one-time image request no longer matches its approval.')
+      }
+      step.streamed = true
+      this.ctx.llm.requireInlineImagesOnly(options)
+      return next()
+    })
+    this.ctx.on('agent/request-error', ({ agent, turn, step }, next) => {
+      const approved = this.imageSteps.get(agent)
+      // A failed protected request needs a fresh decision before any further image request.
+      if (approved?.turn === turn && approved.step === step) return Promise.resolve(undefined)
+      return next()
+    })
+  }
   private readonly promptAdmissions = new WeakMap<Agent, Map<SessionRequestId, Promise<SessionPromptValue>>>()
   /**
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
@@ -103,6 +189,42 @@ export class SessionCommandController {
     private readonly agents: ApiSessionAgentController,
     private readonly defaultCwd: string,
   ) {}
+
+  /**
+   * Admit one Host-confirmed image as an ordinary prompt with a guarded first claim.
+   * @param requestId - stable approval identity.
+   * @param text - user-authored question for the image.
+   * @param approval - original live receiver and current model from the approval owner.
+   * @returns ordinary prompt admission acknowledgment.
+   */
+  promptApprovedImage(requestId: SessionRequestId, text: string, approval: ApprovedImageAdmission): Promise<SessionPromptValue> {
+    const guardedId = brandString<SessionRequestId>(`${approvedImagePrefix}${requestId}`)
+    return this.prompt({
+      sessionId: approval.agent.id, requestId: guardedId, mode: 'queue',
+      content: text.trim().length === 0 ? [] : [{ type: 'text', text }],
+    }, { kind: 'user', rpcId: guardedId }, approval)
+  }
+
+  private async claimApprovedImage(agent: Agent, messages: readonly UserMessage[], selection: Readonly<AgentModelSelection>,
+    next: () => Promise<PreStepDecision>): Promise<PreStepDecision> {
+    const protectedMessages = messages.filter(message => approvedImageRequest(message) !== undefined)
+    if (protectedMessages.length === 0) return next()
+    const pending = this.imageApprovals.get(agent)
+    const protectedMessage = protectedMessages[0]
+    const admissible = pending !== undefined && protectedMessages.length === 1 && protectedMessage !== undefined
+      && approvedImageRequest(protectedMessage) === pending.requestId
+    if (admissible) this.imageApprovals.delete(agent)
+    const current = () => admissible && !pending.approval.signal.aborted && this.ctx.agents.get(agent.id) === agent
+      && sameSelection(selection, pending.approval.selection)
+    if (!current() && protectedMessages.length === messages.length) return { kind: 'reject' }
+    const decision = await next()
+    if (decision.kind === 'reject') return decision
+    if (protectedMessage !== undefined && current() && decision.messages.includes(protectedMessage)) return decision
+    const rejectedIds = new Set(protectedMessages.map(({ id }) => id))
+    const remaining = decision.messages.filter(message => !rejectedIds.has(message.id) && approvedImageRequest(message) === undefined)
+    return remaining.length === 0 || protectedMessages.length === messages.length
+      ? { kind: 'reject' } : { ...decision, messages: remaining }
+  }
 
   /**
    * Create one ordinary Session for a new conversation, reusing the named
@@ -309,10 +431,15 @@ export class SessionCommandController {
    * has already validated the content and built the durable message source.
    * @param request - Session identity, prompt content, and delivery mode.
    * @param source - the `user-rpc` source recorded on the accepted message.
+   * @param approvedImage - optional Host-only authorization for an already stored image in an idle Session.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
-  async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
-    const agent = await this.resolveAgent(request.sessionId)
+  async prompt(request: SessionPromptRequest, source: MessageSource, approvedImage?: ApprovedImageAdmission): Promise<SessionPromptValue> {
+    if (approvedImage === undefined && request.requestId.startsWith(approvedImagePrefix)) {
+      throw new RemoteError('gateway/bad-request', 'This request identity requires a Host-approved image.', {})
+    }
+    const agent = approvedImage?.agent ?? await this.resolveAgent(request.sessionId)
+    if (approvedImage !== undefined) this.assertApprovedImage(request, approvedImage)
     let admissions = this.promptAdmissions.get(agent)
     const existing = admissions?.get(request.requestId)
     if (existing !== undefined) return existing
@@ -322,15 +449,21 @@ export class SessionCommandController {
       request.content,
       receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
     )
+    if (approvedImage !== undefined) {
+      const { attachment } = approvedImage
+      admission.content.push({ type: 'image', attachment, encodedBytes: attachment.bytes })
+    }
     // Encoded images and image upload receipts both make an image prompt.
     const hasImage = admission.content.some(part => part.type === 'image')
     const admit = async (): Promise<SessionPromptValue> => {
       try {
+        if (approvedImage !== undefined) this.assertApprovedImage(request, approvedImage)
         if (hasImage) {
           const current = agent.model.current()
           if (current !== undefined) {
             const model = await this.ctx.llm.resolveModelInfo(current.provider, current.model)
-            if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
+            if ((model.inputModalities !== undefined || approvedImage !== undefined)
+              && !model.inputModalities?.includes('image')) {
               throw new RemoteError(
                 'session/attachment-invalid',
                 `Model "${current.model}" does not support image input.`,
@@ -348,6 +481,7 @@ export class SessionCommandController {
             { sessionId: agent.id },
           )
         }
+        if (approvedImage !== undefined) this.assertApprovedImage(request, approvedImage)
         using binding = this.ctx.fileUploads.bindPrompt(agent, admission.receiptIds, request.requestId)
         if (request.interruptAt !== undefined) {
           if (this.promptGuard === undefined) throw new Error('Conditional prompt admission is not initialized')
@@ -358,7 +492,23 @@ export class SessionCommandController {
           // No await separates validation, native cancellation and the identified inbox insertion.
           agent.cancel({ kind: 'user' }, { keepInbox: true })
         }
-        if (request.mode === 'steer') agent.steer(message)
+        if (approvedImage !== undefined) {
+          let release: (() => void) | undefined = agent.ctx.tools.restrict({ allow: [] })
+          const releaseTools = (): void => {
+            const dispose = release
+            release = undefined
+            dispose?.()
+          }
+          this.imageApprovals.set(agent, { requestId: request.requestId, approval: approvedImage, releaseTools })
+          try {
+            agent.followup(message)
+            void agent.whenIdle().then(releaseTools, releaseTools)
+          } catch (error) {
+            this.imageApprovals.delete(agent)
+            releaseTools()
+            throw error
+          }
+        } else if (request.mode === 'steer') agent.steer(message)
         else agent.followup(message)
         binding.commit()
       } catch (error) {
@@ -375,6 +525,25 @@ export class SessionCommandController {
     const release = (): void => { admissions.delete(request.requestId) }
     void pending.then(release, release)
     return pending
+  }
+
+  private assertApprovedImage(request: SessionPromptRequest, { agent, selection, signal }: ApprovedImageAdmission): void {
+    signal.throwIfAborted()
+    if (agent.id !== request.sessionId || this.ctx.agents.get(agent.id) !== agent || agent.session.header.origin === 'subagent') {
+      throw new RemoteError('session/not-found', 'The approved Session is no longer active.', { sessionId: request.sessionId })
+    }
+    if (!sameSelection(agent.model.current(), selection)) {
+      throw new RemoteError('session/model-unavailable', 'The approved model selection has changed.',
+        { provider: selection.provider, model: selection.model })
+    }
+    if (!this.ctx.llm.supportsInlineImagesOnly(selection.provider)) {
+      throw new RemoteError('session/model-unavailable', 'The approved provider does not support one inline image request.',
+        { provider: selection.provider, model: selection.model })
+    }
+    if (request.mode !== 'queue' || request.interruptAt !== undefined
+      || agent.status !== 'idle' || agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) {
+      throw new RemoteError('session/agent-busy', 'The approved image requires an idle Session.', { reason: 'APPROVED_IMAGE_SESSION_BUSY' })
+    }
   }
 
   private async requireModel(selection: Pick<AgentModelSelection, 'provider' | 'model'>): Promise<void> {

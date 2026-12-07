@@ -2,6 +2,6 @@
   "meta": {
     "title": "Bucles de Ralph",
     "description": "Ejecute trabajos repetidos solicitados explícitamente con agentes nuevos.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

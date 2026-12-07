@@ -2,6 +2,6 @@
   "meta": {
     "title": "Ralph loops",
     "description": "Run explicitly requested repeated work with fresh agents.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

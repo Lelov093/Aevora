@@ -9,13 +9,19 @@ declare module '@deepseek-ai/dsh-llm' {
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { isRecurringScheduleRecord, renderReminderFraming, renderRecurringReminderBatchFraming, resolveRecurringOccurrence } from './domain.ts'
-import type { DeliveryRetentionBounds, RecurringScheduleRecord } from './types.ts'
+import {
+  isRecurringScheduleRecord, parseAtInput, renderReminderFraming, renderRecurringReminderBatchFraming, resolveRecurringOccurrence,
+} from './domain.ts'
+import type { DeliveryRetentionBounds, HostScheduleWakeHandler, RecurringScheduleRecord } from './types.ts'
 import type { ScheduleTask } from './storage.ts'
 import { appendDelivery } from './delivery-history.ts'
 
 /** Largest delay Node timers represent without clamping. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647
+
+function isArmed(task: ScheduleTask): boolean {
+  return task.status === 'active' && task.hostWake?.suspended !== true
+}
 
 /** Owns at most one timer across recomputations; delivery and management share the serialized operation. */
 export class ScheduleRuntime {
@@ -28,8 +34,9 @@ export class ScheduleRuntime {
    * @param ctx - Host services used to resume and enqueue.
    * @param tasks - Current durable tasks.
    * @param transact - Serialize delivery against management writes.
-   * @param commit - Persist task status, target, receipt, and history together after durable inbox delivery.
+   * @param commit - Persist a Host wake decision or the new task state and receipt after durable inbox delivery.
    * @param resolveAgent - Host fallback after embedding activation handlers delegate.
+   * @param wakeHandlers - Live receivers of one-shot Host callbacks.
    */
   constructor(
     private readonly ctx: Context,
@@ -38,6 +45,7 @@ export class ScheduleRuntime {
     private readonly commit: (task: ScheduleTask) => Promise<void>,
     private readonly retention: DeliveryRetentionBounds,
     private readonly resolveAgent: (sessionId: SessionId) => Promise<Agent>,
+    private readonly wakeHandlers: ReadonlyMap<string, HostScheduleWakeHandler> = new Map(),
   ) {}
 
   /**
@@ -90,7 +98,7 @@ export class ScheduleRuntime {
     const failed = new Set<string>()
     const handled = new Set<string>()
     const scanNow = Date.now()
-    const due = this.tasks().filter(task => task.status === 'active' && Date.parse(task.record.scheduledAt) <= scanNow)
+    const due = this.tasks().filter(task => isArmed(task) && Date.parse(task.record.scheduledAt) <= scanNow)
     for (const task of due) {
       if (this.stopping) return
       if (handled.has(task.record.id)) continue
@@ -101,6 +109,28 @@ export class ScheduleRuntime {
       let admitted = group
       const committed = new Set<ScheduleTask['record']['id']>()
       try {
+        if (task.hostWake !== undefined) {
+          const dueAt = Date.parse(task.record.scheduledAt)
+          if (dueAt > Date.now()) continue
+          const { receiver, reference, occurrenceAt = task.record.scheduledAt } = task.hostWake
+          const handle = this.wakeHandlers.get(receiver)
+          if (!handle) throw new Error(`Host wake receiver "${receiver}" is unavailable`)
+          const outcome = await handle({ scheduleId: task.record.id, sessionId: task.sessionId, scheduledAt: occurrenceAt, reference })
+          if (outcome === undefined) {
+            await this.commit({ ...task, status: 'inactive' })
+            continue
+          }
+          const next = parseAtInput(outcome.nextAllowedAt)
+          // A rollback while dispatch is in flight may make the current target future again.
+          if (next === dueAt && dueAt > Date.now()) continue
+          if (next <= dueAt) throw new Error('Host wake deferral must advance its target')
+          await this.commit({
+            ...task,
+            record: { ...task.record, scheduledAt: new Date(next).toISOString() },
+            hostWake: { ...task.hostWake, occurrenceAt },
+          })
+          continue
+        }
         const agent = await this.ctx.waterfall('schedule/resolve-agent', task.sessionId,
           () => this.resolveAgent(task.sessionId))
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- Disposal can run while Session restoration is awaited.
@@ -155,7 +185,7 @@ export class ScheduleRuntime {
       }
     }
     if (this.stopping) return
-    const next = this.tasks().filter(task => task.status === 'active' && !failed.has(task.record.id))
+    const next = this.tasks().filter(task => isArmed(task) && !failed.has(task.record.id))
       .reduce<number | undefined>((at, task) => {
         const target = Date.parse(task.record.scheduledAt)
         return at === undefined ? target : Math.min(at, target)

@@ -8,9 +8,23 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type {
-  LlmAttemptId, LlmCallConfig, LlmFailure, MessageId, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk,
+  AssistantMessage, Message, GenerateOptions, LlmAttemptId, LlmCallConfig, LlmFailure, MessageId, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type { AgentCancelCause, Session, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
+/** Controls for one live follow-up, including its tool steps and retries. */
+export interface FollowupControls {
+  maxTokens?: number
+  maxCalls?: number
+  /** Text-only turn with its own recipient-filtered inputs and Session receipts. */
+  audience?: {
+    signal: AbortSignal
+    prepare(config: LlmCallConfig, signal: AbortSignal): Promise<{ messages: Message[]; purpose: string; eventSeq: SessionSeq }>
+    settle(message?: AssistantMessage): SessionSeq
+    answer(message: AssistantMessage): void
+    fail(error: unknown): void
+  }
+  reasoningEffort?: ReasoningEffortId
+}
 export type { AgentCancelCause } from '@deepseek-ai/dsh-session'
 import type { Agent, InboxTarget, ModelSelection } from './types.ts'
 export type { Agent } from './types.ts'
@@ -247,8 +261,9 @@ declare module './types.ts' {
    * Queue an ordinary follow-up turn and wake the driver. The item becomes the
    * sole ordinary message of its own turn.
    * @param message - identified prompt content and the source that supplied it.
+   * @param controls - Optional limits and effort for this live delivery only.
    */
-    followup(message: UserMessage): void
+    followup(message: UserMessage, controls?: FollowupControls): void
 
     /**
    * Submit steering for the nearest step. An idle driver starts a turn;
@@ -371,6 +386,24 @@ declare module '@deepseek-ai/cordis' {
      * @mode waterfall
     */
     'agent/request'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
+    /**
+     * Announces one frozen attempt as the loop hands it to local LLM dispatch.
+     * @mode emit
+     * @param payload - owning agent, turn, step, one-based attempt, effective header, last included event and frozen envelope.
+     */
+    'agent/request-dispatch'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; attempt: number; headerSeq: SessionSeq; inputThroughSeq: SessionSeq; request: GenerateOptions }): void
+    /**
+     * Commit synchronous Session history decisions before freezing an ordinary request attempt.
+     * @mode emit
+     * @param payload - The Agent and position of the pending attempt.
+     */
+    'agent/before-request-freeze'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; attempt: number; signal: AbortSignal }): void
+    /**
+     * Reports the ordered, rendered contributions to a committed system message.
+     * @param payload - Session node and UTF-16 text lengths excluding blank-line separators.
+     * @mode emit
+     */
+    'agent/system-sections'(this: Scoped<Agent>, payload: { agent: Agent; eventSeq: SessionSeq; sections: { name: string; length: number }[] }): void
     /**
      * Handle one failed model-request attempt before the loop retries or closes
      * its step. A listener returns `{ kind: 'retry' }` without calling `next()`

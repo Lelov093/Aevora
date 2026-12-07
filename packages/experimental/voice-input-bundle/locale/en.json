@@ -2,6 +2,6 @@
   "meta": {
     "title": "Voice input",
     "description": "Transcribe locally or add your own online recognition provider in Voice settings. Local models are prepared separately.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

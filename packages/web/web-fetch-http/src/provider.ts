@@ -9,7 +9,7 @@
 import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import type { Response } from 'undici'
+import type { Dispatcher, Response } from 'undici'
 import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from './policy.ts'
 
 /** Resolved provider limits (the plugin's schemastery Config supplies defaults). */
@@ -33,8 +33,11 @@ export const LOCAL_FETCH_PROVIDER_ID = 'http'
 export class HttpFetchProvider implements WebFetchProvider {
   readonly id = LOCAL_FETCH_PROVIDER_ID
 
-  /** @param limits - resolved transport and response limits. */
-  constructor(private readonly limits: HttpFetchLimits) {}
+  /**
+   * @param limits - resolved transport and response limits.
+   * @param dispatcher - optional caller-owned transport for a restricted target.
+   */
+  constructor(private readonly limits: HttpFetchLimits, private readonly dispatcher?: Dispatcher) {}
 
   /** No credentials to check — an anonymous fetcher is always usable. */
   available(): boolean {
@@ -97,7 +100,7 @@ export class HttpFetchProvider implements WebFetchProvider {
     }
   }
 
-  /** Send one GET through the process-wide dispatcher, which applies the installed proxy policy. */
+  /** Send one GET through the supplied dispatcher or the process proxy policy. */
   private async requestOnce(url: URL, signal: AbortSignal): Promise<Response> {
     const headers = {
       'user-agent': this.limits.userAgent,
@@ -106,7 +109,10 @@ export class HttpFetchProvider implements WebFetchProvider {
     try {
       // Keep the Node-only transport out of browser-worker startup; a real request loads it here.
       const { fetch } = await import('undici')
-      return await fetch(url, { method: 'GET', redirect: 'manual', headers, signal })
+      return await fetch(url, {
+        method: 'GET', redirect: 'manual', headers, signal,
+        ...this.dispatcher === undefined ? {} : { dispatcher: this.dispatcher },
+      })
     } catch (error: unknown) {
       throw translateAbortOrNetwork(error, signal)
     }

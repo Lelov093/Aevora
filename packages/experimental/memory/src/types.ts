@@ -384,7 +384,7 @@ export const memoryConfirmationSchema = z.object({
 /** Input accepted by the explicit candidate confirmation path. */
 export type MemoryConfirmation = z.input<typeof memoryConfirmationSchema>
 
-/** Fields a user may edit while preserving the record's identity and evidence. */
+/** Fields a user may revise, including fresh evidence for the revised assertion. */
 export const memoryUpdateSchema = z.object({
   kind: memoryKindSchema.optional(),
   content: z.string().min(1).optional(),
@@ -393,6 +393,8 @@ export const memoryUpdateSchema = z.object({
   emotionObservation: memoryEmotionObservationSchema.nullable().optional(),
   temporalContext: memoryTemporalContextSchema.nullable().optional(),
   feedbackEvents: z.array(memoryFeedbackEventSchema).optional(),
+  sourceEvidence: z.array(memoryEvidenceSchema).min(1).optional(),
+  confirmedAt: z.number().int().nonnegative().optional(),
   importance: z.number().min(0).max(1).optional(),
   retentionPolicy: memoryRetentionPolicySchema.optional(),
   relations: z.array(memoryRelationSchema).optional(),

@@ -1,6 +1,7 @@
 /** Deterministic Context Manifest compiler for confirmed Memory candidates. */
 
 import type { MemoryItem } from '@deepseek-ai/dsh-experimental-memory'
+import type { EpisodeContextCandidate } from './episode-context.ts'
 import type { SessionId, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type {
   ActivationTraceId, CognitiveSourceId, ContextManifest, ContextManifestId,
@@ -30,6 +31,7 @@ export interface ContextCompilerInput {
   readonly compilerVersion: string
   readonly budgetTokens: number
   readonly selected: readonly ContextCompilerCandidate[]
+  readonly episodes?: readonly (EpisodeContextCandidate & { estimatedTokens: number })[]
   readonly omitted: readonly ContextCompilerOmission[]
 }
 
@@ -44,20 +46,25 @@ export interface ContextCompilerInput {
  * @returns a prepared Context Manifest with deterministic fragments and omissions.
  */
 export function compileContextManifest(input: ContextCompilerInput): ContextManifest {
-  const fragments = input.selected.map((candidate, index) => ({
+  const sources = [
+    ...input.selected.map(({ item, sourceId, estimatedTokens }) => ({
+      sourceId, estimatedTokens, revision: item.revision,
+      eventSeqs: item.sourceEvidence.flatMap(evidence => evidence.eventSeq === undefined ? [] : [evidence.eventSeq]),
+    })),
+    ...input.episodes ?? [],
+  ]
+  const fragments = sources.map((candidate, index) => ({
     fragmentId: `${String(input.manifestId)}:${index + 1}`,
     order: index + 1,
     sourceRefs: [candidate.sourceId],
-    sourceRevision: candidate.item.revision,
+    sourceRevision: candidate.revision,
     targetSection: 'runtime-context',
     estimatedTokens: candidate.estimatedTokens,
     compiled: true,
     contentEvidence: 'derived' as const,
     attached: 'no' as const,
     submitted: 'unknown' as const,
-    ...(candidate.item.sourceEvidence.flatMap(evidence => evidence.eventSeq === undefined ? [] : [evidence.eventSeq]).length === 0
-      ? {}
-      : { sourceEventSeqs: candidate.item.sourceEvidence.flatMap(evidence => evidence.eventSeq === undefined ? [] : [evidence.eventSeq]) }),
+    ...(candidate.eventSeqs.length ? { sourceEventSeqs: candidate.eventSeqs } : {}),
   }))
   return {
     manifestId: input.manifestId,

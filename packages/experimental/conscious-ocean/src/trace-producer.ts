@@ -1,25 +1,65 @@
 /** Optional Host Trace Producer bound to the real AgentLoop lifecycle. */
 
+import { observeAuxiliaryCalls } from './auxiliary-producer.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
-import { SessionSeq } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionSeq as SessionSeqType } from '@deepseek-ai/dsh-session'
-import type { MemoryProvider, MemoryScope } from '@deepseek-ai/dsh-experimental-memory'
-import { prepareDeterministicMemoryActivation } from './activation.ts'
-import type { MemoryAccessibilityPolicy } from './activation.ts'
+import {
+  CONVERSATION_PREFERENCE_POLICY, matchesConversationScene, personalMaterialFilter,
+  type MemoryItem, type MemoryProvider, type MemoryScope,
+} from '@deepseek-ai/dsh-experimental-memory'
+import { DEFAULT_COMPILER_VERSION, DEFAULT_POLICY_VERSION, prepareDeterministicMemoryActivation } from './activation.ts'
+import type { RecallLimits } from './associative-recall.ts'
+import type { MemoryAccessibilityPolicy, PreferenceFeedbackCount } from './activation.ts'
+import type { EpisodeContextCandidate } from './episode-context.ts'
 import { createContextManifestAttachment } from './context-attachment.ts'
+import { excludeForgottenHistory, forgottenMemorySources, repliesUsingForgottenMemory } from './history-exclusion.ts'
+import { replyPreferenceReader } from './reply-preferences.ts'
 import type {
   CognitionRequestAttempt, CognitionRequestSubmittedEvent, CognitionTraceEndEvent, CognitionTraceStartEvent,
 } from './session-events.ts'
 import { ActivationRequestId, ActivationTraceId } from './types.ts'
 import type { ActivationTraceEvent, ActivationTraceStatus, ContextManifest } from './types.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Historical preference-use reader for the local Profile's learning activities. */
+    consciousOceanReplyPreferences: typeof replyPreferenceReader
+  }
+  interface Events {
+    /**
+     * Resolve current feedback for the matching preference revisions before ranking.
+     * @mode parallel
+     * @param candidates - Source-eligible standing preferences matching the request.
+     * @param report - Report counts for an inspected preference.
+     * @param signal - Lifetime of the request being prepared.
+     * @param replyPrefs - Check which scene preferences were present in a reply's historical input.
+     */
+    'conscious-ocean/preference-feedback'(
+      candidates: readonly MemoryItem[], report: (id: MemoryItem['memoryId'], feedback: PreferenceFeedbackCount) => void, signal: AbortSignal,
+      replyPrefs: typeof replyPreferenceReader,
+    ): void | Promise<void>
+    /**
+     * Offer current topic labels for the approved memories selected for this request.
+     * @mode parallel
+     * @param items - Already selected, scoped and eligible Memory records.
+     * @param report - Apply a topic label to an exact selected record.
+     * @param signal - Request lifetime checked before applying a label.
+     */
+    'conscious-ocean/memory-topics'(
+      items: readonly MemoryItem[], report: (item: MemoryItem, topic: string) => void, signal: AbortSignal,
+    ): void | Promise<void>
+  }
+}
+
 /** Configuration for the optional request-lifecycle producer. */
 export interface ActivationTraceProducerOptions {
   /** Candidate budget used by the deterministic confirmed-Memory baseline. */
   readonly budgetTokens?: number
+  /** Maximum depth, outgoing neighbors and edge visits for one request. */
+  readonly recallLimits?: RecallLimits
   /** Memory scope resolved for each Agent. */
   readonly scopeOf?: (agent: Agent) => MemoryScope
   /** Minimum read-time recall accessibility accepted by deterministic activation. */
@@ -44,6 +84,7 @@ interface ActiveTrace {
   readonly step: number
   manifest: ContextManifest
   pendingAttachedManifest: ContextManifest | undefined
+  pendingLocations?: { messageId: string; locations: readonly import('./context-attachment.ts').RecallLocation[] }
   readonly coverage: {
     readonly sourceSnapshot: 'complete' | 'partial' | 'not_instrumented' | 'unavailable'
     readonly candidateDecisions: 'complete' | 'partial' | 'not_instrumented' | 'unavailable'
@@ -123,19 +164,19 @@ function appendRequestSubmitted(
   }
 }
 
-function markManifestSubmitted(manifest: ContextManifest): ContextManifest {
+function markManifestSubmitted(manifest: ContextManifest, fragmentIds: ReadonlySet<string>): ContextManifest {
   return {
     ...manifest,
     status: 'submitted',
-    fragments: manifest.fragments.map(fragment => ({ ...fragment, submitted: 'yes' as const })),
+    fragments: manifest.fragments.map(fragment => ({ ...fragment, submitted: fragmentIds.has(fragment.fragmentId) ? 'yes' : 'no' })),
   }
 }
 
 /**
  * Install a trace producer without changing AgentLoop message admission or Compaction.
  *
- * The producer observes `agent/pre-step`, durable request headers, assistant settlements,
- * and `step/end`. It records deterministic Memory preparation. When
+ * The producer observes preparation, frozen loop attempts, local adapter inputs and
+ * assistant settlements. When
  * `attachPreparedManifest` is enabled, the existing AgentLoop admission path receives
  * the prepared context message and remains the owner of persistence and request assembly.
  *
@@ -151,8 +192,9 @@ export function installActivationTraceProducer(
 ): () => void {
   const existing = installedProducers.get(ctx)
   if (existing !== undefined) return existing
+  const stopReplyPreferences = ctx.provide('consciousOceanReplyPreferences', replyPreferenceReader)
   const activeBySession = new WeakMap<Session, Map<string, ActiveTrace>>()
-  const sessionsById = new Map<string, Session>()
+  const submissions = new WeakMap<GenerateOptions, { session: Session; seq: SessionSeqType }>()
   const budgetTokens = options.budgetTokens ?? DEFAULT_BUDGET_TOKENS
   const scopeOf = options.scopeOf ?? (() => DEFAULT_SCOPE)
   const current = (session: Session, turn: number, step: number): ActiveTrace | undefined => (
@@ -165,12 +207,10 @@ export function installActivationTraceProducer(
     const traces = activeBySession.get(active.session) ?? new Map<string, ActiveTrace>()
     traces.set(traceKey(active.turn, active.step), active)
     activeBySession.set(active.session, traces)
-    sessionsById.set(String(active.session.id), active.session)
   }
   const remove = (active: ActiveTrace): void => {
     const traces = activeBySession.get(active.session)
     traces?.delete(traceKey(active.turn, active.step))
-    if (traces?.size === 0) sessionsById.delete(String(active.session.id))
   }
   const finish = (active: ActiveTrace, status: ActivationTraceStatus): void => {
     remove(active)
@@ -190,37 +230,90 @@ export function installActivationTraceProducer(
       attemptCount: active.attemptEventSeqs.length + (active.assistantEventSeq === undefined ? 0 : 1),
     })
   }
-  const stopPreStep = ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next): Promise<PreStepDecision> => {
+  const stopHistoryBeforeStep = ctx.on('agent/pre-step', ({ agent, signal }, next) => {
+    if (!signal.aborted) excludeForgottenHistory(agent.session, memory)
+    return next()
+  }, { prepend: true })
+  const stopHistoryBeforeFreeze = ctx.on('agent/before-request-freeze', ({ agent, turn, step, signal }) => {
+    if (!signal.aborted) excludeForgottenHistory(agent.session, memory, current(agent.session, turn, step)?.manifest)
+  })
+  const stopPreStep = ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next): Promise<PreStepDecision> => {
     if (signal.aborted) return next()
     const requestId = ActivationRequestId(`request:${String(agent.session.id)}:${turn}:${step}`)
-    const prepared = prepareDeterministicMemoryActivation(memory, {
-      sessionId: agent.session.id,
-      requestId: String(requestId),
-      agentScope: String(agent.id),
-      turn,
-      step,
-      attempt: 1,
-      sessionWatermark: sessionWatermark(agent.session),
-      scope: scopeOf(agent),
-      budgetTokens,
-      ...(options.minimumRecallability === undefined ? {} : { minimumRecallability: options.minimumRecallability }),
-      ...(options.policyVersion === undefined ? {} : { policyVersion: options.policyVersion }),
-      ...(options.compilerVersion === undefined ? {} : { compilerVersion: options.compilerVersion }),
-      ...(options.now === undefined ? {} : { now: options.now() }),
-      ...(options.accessibilityPolicy === undefined ? {} : { accessibilityPolicy: options.accessibilityPolicy }),
-    })
     const startEvent: CognitionTraceStartEvent = {
-      traceId: prepared.trace.traceId,
-      requestId,
-      sessionId: agent.session.id,
-      agentScope: String(agent.id),
-      turn,
-      step,
-      attempt: 1,
-      requestKind: 'main',
-      policyVersion: prepared.trace.policyVersion,
-      compilerVersion: prepared.trace.compilerVersion,
+      traceId: ActivationTraceId('trace:' + requestId), requestId, sessionId: agent.session.id,
+      agentScope: String(agent.id), turn, step, attempt: 1, requestKind: 'main',
+      policyVersion: options.policyVersion ?? DEFAULT_POLICY_VERSION,
+      compilerVersion: options.compilerVersion ?? DEFAULT_COMPILER_VERSION,
       sessionWatermark: sessionWatermark(agent.session),
+    }
+    appendEvent(ctx, agent.session, 'cognition/trace-start', startEvent)
+    let prepared: ReturnType<typeof prepareDeterministicMemoryActivation>
+    const topics = new Map<MemoryItem, string>()
+    try {
+      const offered: EpisodeContextCandidate[] = []
+      if (options.attachPreparedManifest && messages.some(message => message.source.kind === 'user')) {
+        ctx.emit('conscious-ocean/episode-candidates', agent.session, messages, candidate => { offered.push(candidate) })
+      }
+      const items = memory.list({ includeForgotten: true })
+      const forgotten = offered.length ? forgottenMemorySources(items) : undefined
+      const excludedReplies = forgotten?.size ? repliesUsingForgottenMemory(agent.session.snapshotEvents(), forgotten) : undefined
+      const episodes = excludedReplies?.size
+        ? offered.filter(episode => !episode.eventSeqs.some(seq => excludedReplies.has(seq)))
+        : offered
+      const episodeSources = episodes.map(episode => ({ sourceEvidence: episode.eventSeqs.map(eventSeq => ({ sessionId: agent.session.id, eventSeq })) }))
+      const eligible = await personalMaterialFilter(ctx, [...items, ...episodeSources])
+      const eligibleItems = items.filter(eligible)
+      const scope = scopeOf(agent)
+      const queryMessages = messages.flatMap(({ id, source, content }) => source.kind === 'user' ? [{
+        id: String(id), text: content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n'),
+        localOwner: 'rpcId' in source && !('principal' in source) && !('aevoraOwnerQq' in source),
+      }] : [])
+      const preferenceFeedback = new Map<MemoryItem['memoryId'], PreferenceFeedbackCount>()
+      const localOwner = queryMessages.some(message => message.localOwner)
+      if (options.attachPreparedManifest && scope.kind === 'user' && localOwner && !signal.aborted) {
+        const candidates = eligibleItems.filter(item => item.scope.kind === 'user' && item.kind === 'preference'
+          && item.recallState === 'enabled' && item.deletionState === 'active' && item.admissionState === 'accepted'
+          && item.policyVersion === CONVERSATION_PREFERENCE_POLICY
+          && queryMessages.some(message => matchesConversationScene(item.applicability, message.text)))
+        if (candidates.length) {
+          await ctx.parallel('conscious-ocean/preference-feedback', candidates, (id, count) => { preferenceFeedback.set(id, count) }, signal, replyPreferenceReader)
+        }
+      }
+      prepared = prepareDeterministicMemoryActivation(memory, {
+        queryMessages,
+        ...(options.recallLimits && { recallLimits: options.recallLimits }),
+        eligibleItems,
+        preferenceFeedback,
+        sessionId: agent.session.id,
+        requestId: String(requestId),
+        agentScope: String(agent.id),
+        turn,
+        step,
+        attempt: 1,
+        traceId: startEvent.traceId,
+        sessionWatermark: startEvent.sessionWatermark,
+        scope,
+        budgetTokens,
+        episodes: episodes.filter((_, index) => eligible(episodeSources[index]!)),
+        ...(options.minimumRecallability === undefined ? {} : { minimumRecallability: options.minimumRecallability }),
+        ...(options.policyVersion === undefined ? {} : { policyVersion: options.policyVersion }),
+        ...(options.compilerVersion === undefined ? {} : { compilerVersion: options.compilerVersion }),
+        ...(options.now === undefined ? {} : { now: options.now() }),
+        ...(options.accessibilityPolicy === undefined ? {} : { accessibilityPolicy: options.accessibilityPolicy }),
+      })
+      if (options.attachPreparedManifest && scope.kind === 'user' && localOwner && prepared.selectedItems.length && !signal.aborted) {
+        await ctx.parallel('conscious-ocean/memory-topics', prepared.selectedItems, (item, topic) => {
+          topics.set(item, topic)
+        }, signal)
+      }
+    } catch (error: unknown) {
+      appendEvent(ctx, agent.session, 'cognition/trace-end', {
+        traceId: startEvent.traceId, requestId, status: signal.aborted ? 'cancelled' : 'failed',
+        sessionWatermark: sessionWatermark(agent.session),
+        coverage: { sourceSnapshot: 'unavailable', candidateDecisions: 'unavailable', finalContext: 'unavailable' },
+      })
+      throw error
     }
     const active: ActiveTrace = {
       session: agent.session,
@@ -237,7 +330,6 @@ export function installActivationTraceProducer(
       attemptEventSeqs: [],
     }
     put(active)
-    appendEvent(ctx, agent.session, 'cognition/trace-start', startEvent)
     signal.addEventListener('abort', () => {
       queueMicrotask(() => {
         const live = current(agent.session, turn, step)
@@ -247,7 +339,7 @@ export function installActivationTraceProducer(
     try {
       appendBatch(ctx, agent.session, active, prepared.trace.events)
       const attachment = options.attachPreparedManifest === true
-        ? createContextManifestAttachment(prepared)
+        ? createContextManifestAttachment(prepared, topics)
         : undefined
       const decision = await next()
       if (decision.kind === 'reject' || (step === 1 && decision.messages.length === 0)) {
@@ -255,6 +347,7 @@ export function installActivationTraceProducer(
       // oxlint-disable-next-line typescript/no-unnecessary-condition -- cancellation can race with the downstream waterfall.
       } else if (attachment !== undefined && !signal.aborted) {
         active.pendingAttachedManifest = attachment.manifest
+        active.pendingLocations = { messageId: attachment.message.id, locations: attachment.locations }
         return { ...decision, messages: [...decision.messages, attachment.message] }
       }
       return decision
@@ -264,12 +357,18 @@ export function installActivationTraceProducer(
       throw error
     }
   })
-  const stopSession = ctx.on('session/event', (session, event) => {
-    if (event.type === 'request/header') {
-      const active = latestActive(session, activeBySession)
-      if (active !== undefined) active.requestHeaderSeq = event.seq
-      return
+  function recordAttachmentLocations(active: ActiveTrace, seq: SessionSeqType) {
+    const pending = active.pendingLocations
+    const attached = active.session.eventAt(seq)
+    if (!pending || attached?.type !== 'user/message' || attached.data.id !== pending.messageId) return
+    try {
+      appendPluginRecord(active.session, 'plugin:conscious-ocean/recall-sources', { eventSeq: seq, locations: pending.locations })
+      delete active.pendingLocations
+    } catch (error: unknown) {
+      ctx.logger.warn('conscious-ocean: could not record attachment locations', error)
     }
+  }
+  const stopSession = ctx.on('session/event', (session, event) => {
     if (event.type === 'assistant/message') {
       const active = current(session, event.data.turn, event.data.step)
       if (active !== undefined) {
@@ -283,6 +382,8 @@ export function installActivationTraceProducer(
       const active = byTrace(session, String(event.data.source.traceId))
       if (active !== undefined) {
         active.contextEventSeqs.push(event.seq)
+        // Session observers cannot append during publication of the attachment itself.
+        queueMicrotask(() => recordAttachmentLocations(active, event.seq))
         if (active.pendingAttachedManifest !== undefined) {
           active.manifest = active.pendingAttachedManifest
           active.pendingAttachedManifest = undefined
@@ -306,13 +407,20 @@ export function installActivationTraceProducer(
       })
     }
   })
-  const stopStream = ctx.on('llm/stream', (request: GenerateOptions, next) => {
-    if (!isAgentLoopRequest(request) || request.sessionId === undefined) return next()
-    const session = sessionsById.get(String(request.sessionId))
-    if (session === undefined) return next()
-    const active = activeForRequest(session, request, activeBySession)
-    if (active === undefined) return next()
-    const requestAttempt = active.requestAttempts.length + 1
+  const stopAuxiliary = observeAuxiliaryCalls(ctx)
+  const stopSections = ctx.on('agent/system-sections', ({ agent, eventSeq, sections }) => {
+    appendPluginRecord(agent.session, 'plugin:conscious-ocean/system-sections', { eventSeq, sections })
+  })
+  const stopDispatch = ctx.on('agent/request-dispatch', position => {
+    const { request, agent: { session } } = position
+    const active = current(session, position.turn, position.step)
+    if (active === undefined) return
+    const requestAttempt = position.attempt
+    active.requestHeaderSeq = position.headerSeq
+    const fragmentIds = new Set(request.messages.flatMap(({ source }) => source?.kind === 'conscious-ocean-context'
+      && source.manifestId === active.manifest.manifestId && source.traceId === active.traceId ? source.fragmentIds : []))
+    const attached = fragmentIds.size > 0
+    const contextEventSeqs = attached ? active.contextEventSeqs.filter(seq => session.surface.nodes.includes(seq)) : []
     const submissionSeq = appendRequestSubmitted(ctx, session, {
       traceId: active.traceId,
       requestId: active.requestId,
@@ -323,19 +431,38 @@ export function installActivationTraceProducer(
       requestAttempt,
       requestKind: active.startEvent.requestKind,
       requestOwner: 'dsh-agent-loop',
-      ...(active.requestHeaderSeq === undefined ? {} : { requestHeaderSeq: active.requestHeaderSeq }),
-      contextEventSeqs: [...active.contextEventSeqs],
+      requestHeaderSeq: position.headerSeq,
+      contextEventSeqs,
     })
     if (submissionSeq !== undefined) {
       active.requestAttempts.push({ requestAttempt, submissionEventSeq: submissionSeq })
-      active.manifest = markManifestSubmitted(active.manifest)
+      submissions.set(request, { session, seq: submissionSeq })
+      if (attached) active.manifest = markManifestSubmitted(active.manifest, fragmentIds)
+      try {
+        for (const seq of active.contextEventSeqs) recordAttachmentLocations(active, seq)
+        appendPluginRecord(session, 'plugin:conscious-ocean/frozen-input', {
+          submissionEventSeq: submissionSeq, inputThroughSeq: position.inputThroughSeq,
+        })
+      } catch (error: unknown) {
+        ctx.logger.warn('conscious-ocean: failed to record the frozen input cursor', error)
+      }
     }
-    return next()
+  })
+  const stopAdapter = ctx.on('llm/adapter-input', (request, projection) => {
+    const submission = submissions.get(request)
+    if (submission === undefined) return
+    appendPluginRecord(submission.session, 'plugin:conscious-ocean/adapter-input', { submissionEventSeq: submission.seq, projection })
   })
   const dispose = (): void => {
+    stopReplyPreferences()
+    stopHistoryBeforeStep()
+    stopHistoryBeforeFreeze()
     stopPreStep()
     stopSession()
-    stopStream()
+    stopAuxiliary()
+    stopSections()
+    stopDispatch()
+    stopAdapter()
     if (installedProducers.get(ctx) === dispose) installedProducers.delete(ctx)
   }
   installedProducers.set(ctx, dispose)
@@ -351,25 +478,4 @@ function settleRequestAttempt(
   if (pending === undefined) return
   pending.settlementEventSeq = settlementEventSeq
   pending.settlementType = settlementType
-}
-
-function activeForRequest(
-  session: Session,
-  request: GenerateOptions,
-  activeBySession: WeakMap<Session, Map<string, ActiveTrace>>,
-): ActiveTrace | undefined {
-  const traces = [...(activeBySession.get(session)?.values() ?? [])]
-    .sort((left, right) => right.turn - left.turn || right.step - left.step)
-  return traces.find(active => request.messages.some(message => (
-    message.source?.kind === 'conscious-ocean-context'
-      && String(message.source.traceId) === String(active.traceId)
-  )))
-}
-
-function latestActive(
-  session: Session,
-  activeBySession: WeakMap<Session, Map<string, ActiveTrace>>,
-): ActiveTrace | undefined {
-  const values = [...(activeBySession.get(session)?.values() ?? [])]
-  return values.sort((left, right) => right.turn - left.turn || right.step - left.step)[0]
 }

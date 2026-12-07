@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Aevora Edge tab observation",
+  "version": "0.1.5",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmY2Kgc114h83Qr/5f8ubRAL9Yp2LRF+I1mALVw0lTpKBpRLhg2j7B82H4kehYjVfPEhKNSMiD9isAChQ4twlQxZEMhvArz42Ghm5c6JF48dgSBBavpfkaCZJHuTGaREFjW18oqMOHBhc7VVq2kG2Qxf5wncYWVBaAjmmxrhvqGwyivPt9g6ppHFLmhgDbMCgs8dNXL+hsyutMTteRViNFa8Purf2TW8vhg0quXmvvok31Flg6nDrDDB4DvFosa3Jb241ShOd8dTmdSHk2xQkxl95pPsvWgUfnBBkKGw+wlpDi2mxUdgdlvI98tYl2xgBCWJVX0FipdEqOIqTZML36wIDAQAB",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "tabCapture",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  }
+}

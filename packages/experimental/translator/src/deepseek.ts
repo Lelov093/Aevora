@@ -3,7 +3,7 @@ import { FiberState, type Context, type Fiber } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import { BlockAssembler, ReasoningEffortId, type LlmRuntime, type GenerateOptions, type RequestUserInput, type FinishReason, type TextBlock } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, markAuxiliaryRequest, ReasoningEffortId, type LlmRuntime, type GenerateOptions, type RequestUserInput, type FinishReason, type TextBlock } from '@deepseek-ai/dsh-llm'
 import type { Config as AccountNativeConfig } from '@deepseek-ai/dsh-llm-deepseek-account'
 import type { Config as OfficialNativeConfig } from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
@@ -185,7 +185,7 @@ export async function translateWithDeepSeek(ctx: Context, spec: PaidTranslationS
     timeout.signal.throwIfAborted()
     const assembler = new BlockAssembler()
     let terminal: FinishReason | undefined
-    for await (const chunk of prepared.stream(options)) {
+    for await (const chunk of prepared.stream(markAuxiliaryRequest(options, { sessionId: spec.sessionId, purpose: 'translation', eventSeq: requestSeq }))) {
       timeout.signal.throwIfAborted()
       if ((chunk.type === 'block-start' && chunk.blockType !== 'text')
         || (chunk.type === 'block-end' && chunk.block.type !== 'text')

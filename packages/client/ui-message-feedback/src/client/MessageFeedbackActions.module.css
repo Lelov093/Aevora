@@ -37,7 +37,26 @@
 /* A recorded rating stays legible without hover, so the signal survives a
    pointer leaving the row. */
 .action[data-active] {
-  color: var(--dsw-alias-label-tertiary);
+  background: var(--aevora-surface-mint, #daf5ea);
+  color: var(--aevora-ink, #202a50);
+}
+
+.detail {
+  appearance: none;
+  padding: 3px 8px;
+  border: 1px solid var(--aevora-border-soft, #cbdcd5);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--aevora-surface-reading, #fffefd);
+  color: var(--aevora-ink, #202a50);
+  font: inherit;
+  font-size: .8em;
+  cursor: pointer;
+}
+
+.action:focus-visible,
+.detail:focus-visible {
+  outline: 2px solid var(--aevora-accent, #417469);
+  outline-offset: 2px;
 }
 
 .failure {

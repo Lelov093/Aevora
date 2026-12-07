@@ -2,52 +2,77 @@
 
 简体中文 | [English](README.en.md)
 
-Aevora 是一款桌面 AI 助手。你可以用文字或语音对话、为助手设置角色、管理长期记忆，并在授权范围内让它搜索网页或使用工作区工具。
+Aevora 是面向 Windows 的私人 AI 伙伴。它把角色、已确认的记忆和活动安排保存在本机 Profile 中。你可以选择对话模型，决定伙伴能使用哪些工作区工具，以及何时可以阅读、分享或联系外部服务。
 
-## 从源码启动
+## 主要功能
 
-请准备 Git、Node.js **24.9.0 或更新版本**、pnpm **11.28.5** 和 Rust 工具链。Windows 还需要 MSVC C++ 生成工具和 Windows SDK，用于编译原生组件。首次安装可能下载桌面运行时和平台依赖。
+| 功能 | 从这里开始 |
+| --- | --- |
+| 对话与角色 | 在 **设置 → Aevora 角色卡** 编辑身份、表达方式和行为边界。新会话使用当前生效的角色版本。 |
+| 记忆与任务续接 | 管理已确认的记忆，修订或遗忘偏好。在适用的会话中，可依据保存的记录追问任务进展。 |
+| 意识空间 | 查看回放、召回依据和实际送入模型的内容。 |
+| 桌面伙伴与日记 | 在 **插件 → Aevora** 管理桌面伙伴、日记和阅读能力。阅读后的日记可保留来源，也可以选段回原会话追问。 |
+| 听写和语音 | 使用本地 SenseVoice 听写。实时语音可以另选识别和合成服务。 |
+| 阅读、搜索与 QQ | 给伙伴设置阅读安排或搜索服务。在 **伙伴 → 外部连接** 管理 QQ Bot 和获准的对话。 |
 
-在 PowerShell 中运行以下命令。
+## 从源码构建和启动
+
+准备 Windows x64、Git、Node.js **24.9 或更新版本**和 pnpm **11.28.5**。用 `pnpm --version` 检查版本，需要时运行 `npm install --global pnpm@11.28.5` 安装。把源码检出到独立、较短的目录。首次安装和启动需要访问依赖源，以获取锁定的 npm 依赖和 Desktop 运行资源。
+
+在 PowerShell 中运行：
 
 ```powershell
 git clone https://github.com/Lelov093/Aevora.git
 cd Aevora
 pnpm install --frozen-lockfile
 pnpm run build
-pnpm run start:desktop
+.\Start.cmd --init
+.\Start.cmd
 ```
 
-构建完成后，日常打开用 `pnpm run start:desktop`，退出时关闭 Aevora 窗口。想在浏览器中体验时，用 `pnpm run start:web`，并打开终端给出的本地地址。
+`Start.cmd --init` 为当前检出创建本地 Profile，可以重复运行。日常双击 [Start.cmd](Start.cmd) 打开，双击 [Stop.cmd](Stop.cmd) 退出。两个入口都支持 `--check`。
 
-默认源码 Desktop 把配置和会话存放在 `apps/desktop/.desktop-build/development/home` 下。持续使用同一个 checkout 和启动命令即可沿用之前的配置。首次使用时，在应用中配置自己的服务。
+## 配置第一次对话
 
-## 第一次对话
+1. 打开 **设置 → 模型**。选择 DeepSeek，或添加 OpenAI 兼容提供方。
+2. 按服务商的说明填写 API 基础地址、模型 ID 及所需 API Key。使用本机模型时，先启动兼容的推理服务，再填写它的实际地址和模型 ID。
+3. 保存配置并选择会话模型。新建会话发一条短消息，确认选中的模型可用。工作区工具按当前权限运行。
 
-1. 进入工作区，打开 **设置 → 模型**。
-2. 选择 DeepSeek，或添加已有的兼容提供方。按提供方填写模型、API 端点和 API Key。使用本地模型时，先在本机启动兼容的推理服务，再填写 API 地址与模型 ID。
-3. 选择对话模型，新建会话并发送一条消息。工具按当前工作区和所选权限运行。请通过应用设置管理凭据。
+凭据在应用设置里管理。聊天请求会把本次组装的上下文发送给你选定的模型服务。
 
-## 主要功能
+## 配置可选功能
 
-| 功能 | 如何使用 |
+| 功能 | 配置方法 |
 | --- | --- |
-| 角色卡 | 启用 Aevora 插件后，在 **设置 → Aevora 角色卡** 编辑助手的身份、表达方式和边界。新会话会捕获当前生效版本。 |
-| 记忆与意识空间 | 在 **插件 → Aevora** 管理记忆与意识空间。意识空间可以浏览会话轨迹、当前上下文和回放。 |
-| 听写 | 启用 **语音输入** 插件并准备所选识别服务。在输入框旁点击麦克风，完成后，文字回填到可编辑草稿。听写支持本地 SenseVoice，可从插件详情准备模型。 |
-| 实时语音 | 在 **设置 → 语音** 配置流式识别和语音合成，按提示准备本地轮次资源。清空输入框后点击语音聊天。可设置回复时继续收音，语音期间仍可输入文字或随时结束。 |
-| 联网搜索 | 在 **设置 → 联网搜索** 配置 DeepSeek、Exa、Perplexity 或 Tavily。添加 Tavily 时，填写名称、端点和 API Key，再显式选择默认搜索配置。 |
-| 会话管理 | 在会话菜单归档会话。符合 Host 托管条件的会话可以预览影响范围并确认永久删除。旧存储下的会话可能只提供归档。 |
+| 本地听写 | 在语音设置中选择 SenseVoice，按提示准备模型，并允许使用麦克风。就绪后可在输入框旁开始听写。 |
+| 实时语音 | 在 **设置 → 语音** 分别选择识别与合成服务。在线服务使用各自的凭据，会处理音频或待合成的文字。 |
+| 伙伴阅读与搜索 | 在 **插件 → Aevora** 开启阅读，从伙伴入口设置主题、起始页和活动频率。需要搜索时，在 **设置 → 联网搜索** 配置并选定搜索服务。 |
+| QQ Bot | 在 **插件 → Aevora** 启用 QQ Bot，在 **伙伴 → 外部连接** 填写官方 Bot 的 AppID 和 AppSecret。用配对码或 OpenID 添加对话，并逐条设置参与范围。解码 QQ 视频时，可在 PATH 中提供 FFmpeg，或通过 `AEVORA_QQ_FFMPEG` 指定 `ffmpeg.exe`。 |
 
-云语音按所选服务上传音频或待合成文字，可能产生用量费用。
+## 本地数据
 
-## 启用 Aevora 插件
+当前检出的 `.desktop-build/final-acceptance-home` 保存 Profile、会话和本地存储。Electron 数据在 `.desktop-build/final-acceptance-user-data`。日常使用同一个检出和启动入口即可继续使用原有配置。备份时先用 `Stop.cmd` 退出，再保存这两个目录。
 
-1. 启动过 Desktop 后退出应用。
-2. 进入终端显示的 `DSH_HOME`，打开 `profiles/desktop/cordis.patch.yml`。使用默认启动命令时，`DSH_HOME` 位于本仓库的 `apps/desktop/.desktop-build/development/home`。
-3. 文件为空时复制整份配置示例。文件已有配置时，将示例的 `insert` 段作为新 YAML 列表项添加，并复用已有的同 ID 条目。[Aevora 插件配置示例](apps/cli/config/examples/aevora-desktop.cordis.yml)
-4. 运行 `pnpm run start:desktop`，在 **插件 → Aevora** 管理各项能力。
+## 模块与技术栈
+
+| 目录 | 职责 |
+| --- | --- |
+| [apps/desktop](apps/desktop) | Electron 桌面壳、窗口、托盘、本地 Profile 启动和退出。 |
+| [apps/desktop-host](apps/desktop-host) 与 [apps/cli](apps/cli) | 启动 Cordis 插件组合与本地 Host。Host 负责会话、权限、模型及工具调用。 |
+| [apps/web](apps/web) 与 [packages/client](packages/client) | 用 React 和 Vite 构建桌面工作区及其交互。 |
+| [packages/experimental](packages/experimental) | Aevora 的角色、Memory、意识空间、桌面伙伴和外部连接。 |
+
+项目使用 TypeScript、Node.js、Electron 和 pnpm。Aevora 保留自己的角色与交互，复用 DeepSeek Harness 的 Session、Agent Loop、Context Packing 与 Storage Domain。
+
+## 常见问题
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 启动提示缺少构建产物 | 在同一检出运行 `pnpm run build`，再执行 `Start.cmd --init`。 |
+| 首次启动需要等待 | 保持启动终端打开，等锁定的 Desktop 运行资源准备完成。 |
+| 模型返回认证或额度错误 | 检查选中的服务商、端点、模型 ID、密钥和服务商额度。 |
+| 麦克风可用但听写未就绪 | 在语音设置检查识别器的模型准备状态和麦克风权限。 |
 
 ## 来源与许可
 
-Aevora 基于 DeepSeek Harness 和 Cordis 架构开发，保留原始 MIT 许可和第三方声明。[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+Aevora 基于 DeepSeek Harness 与 Cordis，保留上游许可和随源码分发的第三方声明。 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)

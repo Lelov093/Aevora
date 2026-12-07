@@ -1,0 +1,55 @@
+.directory, .phases, .steps, .group, .rows { display: grid; align-content: start; min-width: 0; gap: 4px; }
+.directory { gap: 10px; }
+.steps { gap: 1px; margin: 3px 1px 3px 8px; padding-inline-start: 5px; border-inline-start: 1px solid var(--ocean-border); }
+.group { padding: 8px 6px; border-radius: 11px; background: var(--ocean-card); }
+.group h3, .guide h3 { margin: 0 2px 3px; color: var(--ocean-muted); font-size: 11px; font-weight: 600; }
+.phase, .item, .step, .path {
+  appearance: none;
+  display: grid;
+  min-width: 0;
+  width: 100%;
+  gap: 3px;
+  padding: 6px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--aevora-radius-control, 8px);
+  background: transparent;
+  color: var(--ocean-ink);
+  text-align: start;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.phase { grid-template-columns: minmax(0,1fr) auto; align-items: center; padding-inline: 8px; }
+.phase span, .path i { color: var(--ocean-action); font-style: normal; }
+.step { padding: 4px 5px; font-size: 11px; color: var(--ocean-muted); }
+.step i { font-style: normal; }
+.step small { font-size: 10px; }
+.phase:hover, .step:hover, .item:hover, .path:hover { border-color: var(--ocean-border); background: var(--ocean-soft); }
+.phase[aria-current], .step[aria-current], .item[aria-pressed="true"] {
+  color: var(--ocean-action); border-color: var(--ocean-accent-border); background: var(--ocean-accent-surface);
+}
+.item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item small, .path small { color: var(--ocean-muted); font-size: 10px; overflow-wrap: anywhere; }
+.item[aria-pressed="true"] small { color: var(--ocean-action); }
+.item[data-packing-current="true"] { border-inline-start-color: var(--ocean-action); }
+.item:is([data-candidate-state="denied"],[data-candidate-state="omitted"]) small { color: #f5b9ab; }
+.guide {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 12px;
+  bottom: calc(var(--replay-card-clearance) + 5px);
+  width: min(164px, 50%);
+  max-height: 42%;
+  overflow: auto;
+  padding: 7px;
+  border: 1px solid var(--ocean-border);
+  border-radius: 12px;
+  color: var(--ocean-ink);
+  background: var(--ocean-paper);
+  scrollbar-width: thin;
+}
+.guide .rows { gap: 1px; }
+.guide .item, .guide .path { padding: 3px 5px; font-size: 11px; }
+.guide .item { grid-template-columns: 1fr auto; align-items: baseline; }
+.path { background: var(--ocean-card); }

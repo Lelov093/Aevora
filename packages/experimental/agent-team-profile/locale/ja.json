@@ -2,6 +2,6 @@
   "meta": {
     "title": "エージェントチーム",
     "description": "チーム連携、チームツール、メンバー一覧、共有タスクボードを有効にします。",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

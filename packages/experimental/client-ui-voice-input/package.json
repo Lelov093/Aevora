@@ -34,7 +34,6 @@
     "runtime/pcm-worklet.js"
   ],
   "license": "MIT",
-  "dependencies": {},
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
   },
@@ -80,5 +79,8 @@
       ]
     }
   },
-  "scripts": {}
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  }
 }

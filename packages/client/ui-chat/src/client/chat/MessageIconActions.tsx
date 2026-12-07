@@ -13,6 +13,7 @@ import css from './MessageIconActions.module.css'
 export interface MessageIconActionsProps {
   /** Plain text the copy action writes. */
   text: string
+  sourceLabel?: ReactNode
   /** Unix epoch ms for the clock label; omitted for transient messages. */
   time?: number | undefined
   /** Clock before icons (user) or after (assistant). */
@@ -43,7 +44,7 @@ export interface MessageIconActionsProps {
  * @returns The actions row element.
  */
 export function MessageIconActions({
-  text, time, clock, onBranch, branchUnavailable = false, className,
+  text, time, clock, sourceLabel, onBranch, branchUnavailable = false, className,
   extraActions, usageAction, t,
 }: MessageIconActionsProps) {
   const day = useCalendarDay()
@@ -56,6 +57,7 @@ export function MessageIconActions({
   )
   return (
     <div className={className === undefined ? css.actions : `${css.actions} ${className}`} data-clock={clock}>
+      {sourceLabel && <span className={css.source}>{sourceLabel}</span>}
       {clock === 'start' ? clockEl : null}
       <Tooltip label={copied ? t('copied') : t('copy')} side="bottom">
         <button type="button" className={css.action} aria-label={copied ? t('copied') : t('copy')} onClick={onCopy}>

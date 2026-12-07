@@ -2,6 +2,6 @@
   "meta": {
     "title": "Herramientas de desarrollador",
     "description": "Inspeccione y depure datos de sesión sin procesar, mensajes de chat agrupados y el backend NodeJS.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

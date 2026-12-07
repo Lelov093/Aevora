@@ -1,6 +1,8 @@
 /** Deterministic, keyless Context Activation baseline for confirmed Memory. */
 
 import {
+  CONVERSATION_PREFERENCE_POLICY,
+  TASK_CONTINUATION_POLICY,
   exponentialRetentionScore,
   memoryRecallabilityAt, memoryValidityAt,
   type MemoryItem, type MemoryKind, type MemoryProvider, type MemoryScope,
@@ -17,7 +19,10 @@ import {
   type ContextManifest,
 } from './types.ts'
 import { activationTraceSchema, contextManifestSchema } from './schema.ts'
+import { memoryRelationId } from './memory-world.ts'
 import { compileContextManifest } from './context-compiler.ts'
+import { TASK_CONTINUATION_GUIDANCE, recallLimitsSchema, requestMatcher, walkMemoryRelations, type RecallLimits, type RecallQueryMessage } from './associative-recall.ts'
+import type { EpisodeContextCandidate } from './episode-context.ts'
 
 /** Input frame for deterministic confirmed-Memory candidate selection. */
 export interface DeterministicMemoryActivationRequest {
@@ -31,6 +36,12 @@ export interface DeterministicMemoryActivationRequest {
   readonly sessionWatermark: SessionSeqCursor
   readonly scope: MemoryScope
   readonly budgetTokens: number
+  /** Omit only for explicit whole-snapshot evaluations. An empty observed query admits pinned Memory only. */
+  readonly queryMessages?: readonly RecallQueryMessage[]
+  readonly recallLimits?: RecallLimits
+  readonly eligibleItems?: readonly MemoryItem[]
+  /** Current, revision-checked feedback on matching scene preferences. */
+  readonly preferenceFeedback?: ReadonlyMap<MemoryItem['memoryId'], PreferenceFeedbackCount>
   readonly maxCandidates?: number
   readonly allowedKinds?: readonly MemoryKind[]
   /** Minimum read-time recall accessibility for a candidate. */
@@ -42,6 +53,13 @@ export interface DeterministicMemoryActivationRequest {
   readonly accessibilityPolicy?: MemoryAccessibilityPolicy
   readonly traceId?: string
   readonly estimateTokens?: (item: MemoryItem) => number
+  readonly episodes?: readonly EpisodeContextCandidate[]
+}
+
+/** Independent explained ratings of replies that used a standing preference. */
+export interface PreferenceFeedbackCount {
+  readonly support: number
+  readonly concerns: number
 }
 
 /** Explicit Context Activation accessibility recipe. */
@@ -55,6 +73,7 @@ export interface DeterministicMemoryActivationResult {
   readonly manifest: ContextManifest
   /** Selected records retained in-process for an optional model-visible attachment; never persisted in cognition events. */
   readonly selectedItems: readonly MemoryItem[]
+  readonly selectedEpisodes?: readonly EpisodeContextCandidate[]
 }
 
 interface Candidate {
@@ -63,10 +82,13 @@ interface Candidate {
   readonly estimatedTokens: number
   readonly recallability: number
   readonly accessibilityScore?: number
+  readonly feedbackBalance: number
 }
 
-const DEFAULT_POLICY_VERSION = 'memory-activation-deterministic-v0.1'
-const DEFAULT_COMPILER_VERSION = 'memory-context-manifest-v0.1'
+/** Default version of the deterministic memory activation policy. */
+export const DEFAULT_POLICY_VERSION = 'memory-activation-deterministic-v0.1'
+/** Default version of the context manifest compiler. */
+export const DEFAULT_COMPILER_VERSION = 'memory-context-manifest-v0.1'
 
 /** Convert a confirmed Memory identity into a stable cognitive source identity. */
 export function memorySourceId(memoryId: MemoryItem['memoryId']): ReturnType<typeof CognitiveSourceId> {
@@ -75,7 +97,8 @@ export function memorySourceId(memoryId: MemoryItem['memoryId']): ReturnType<typ
 
 function estimateMemoryTokens(item: MemoryItem): number {
   const text = `${item.content}\n${item.applicability ?? ''}`
-  return Math.max(1, Math.ceil(text.length / 4))
+  const guidanceLength = item.policyVersion === TASK_CONTINUATION_POLICY ? TASK_CONTINUATION_GUIDANCE.length + 1 : 0
+  return Math.max(1, Math.ceil((text.length + guidanceLength) / 4))
 }
 
 function scopeMatches(item: MemoryItem, scope: MemoryScope): boolean {
@@ -90,6 +113,7 @@ function compareCandidates(left: Candidate, right: Candidate, policy: MemoryAcce
   return accessibility
     || Number(right.item.pinned) - Number(left.item.pinned)
     || (right.item.importance ?? 0.5) - (left.item.importance ?? 0.5)
+    || right.feedbackBalance - left.feedbackBalance
     || right.recallability - left.recallability
     || right.item.updatedAt - left.item.updatedAt
     || String(left.item.memoryId).localeCompare(String(right.item.memoryId))
@@ -165,28 +189,26 @@ export function prepareDeterministicMemoryActivation(
   const requestKind = request.requestKind ?? 'main'
   const estimate = request.estimateTokens ?? estimateMemoryTokens
   const allowedKinds = request.allowedKinds === undefined ? undefined : new Set(request.allowedKinds)
-  const all = provider.list({ includeForgotten: true })
+  const all = request.eligibleItems ?? provider.list({ includeForgotten: true })
   const byId = new Map(all.map(item => [String(item.memoryId), item]))
-  const sourceRefs = all.map(item => memorySourceId(item.memoryId))
+  const episodes = request.episodes ?? []
+  const limits = recallLimitsSchema.parse(request.recallLimits ?? {})
+  const query = request.queryMessages
+  const match = requestMatcher(query ?? [])
   const events: ActivationTraceEvent[] = [
     event(traceId, 1, time, 'activation.started', policyVersion, [], {
       data: { requestKind, budgetTokens: request.budgetTokens, ...policyData(accessibilityPolicy) },
     }),
     event(traceId, 2, time, 'activation.frame_ready', policyVersion, [], {
-      data: { scope: request.scope.kind },
-    }),
-    event(traceId, 3, time, 'activation.candidates_found', policyVersion, sourceRefs, {
-      candidateState: 'discovered',
-      data: { count: sourceRefs.length, source: 'confirmed-memory-snapshot' },
+      data: { scope: request.scope.kind, ...(query !== undefined && { retrieval: 'lexical-directed-v1', queryMessageIds: query.map(m => m.id), ...limits }) },
     }),
   ]
   const eligible: Candidate[] = []
   let sequence = events.length
-  for (const item of all) {
-    const sourceId = memorySourceId(item.memoryId)
+  function denial(item: MemoryItem) {
     const effectiveValidity = memoryValidityAt(item, time)
     const recallability = memoryRecallabilityAt(item, time)
-    const deniedReason = item.admissionState !== 'accepted'
+    return item.admissionState !== 'accepted'
       ? 'memory-not-accepted'
       : item.recallState !== 'enabled'
         ? 'memory-forgotten'
@@ -196,46 +218,111 @@ export function prepareDeterministicMemoryActivation(
             ? effectiveValidity === 'not-yet-valid' ? 'memory-not-yet-valid' : `memory-${effectiveValidity}`
             : !scopeMatches(item, request.scope)
               ? 'scope-mismatch'
+              : (item.policyVersion === CONVERSATION_PREFERENCE_POLICY || item.policyVersion === TASK_CONTINUATION_POLICY)
+                && match(item).length === 0
+                ? 'applicability-mismatch'
               : allowedKinds !== undefined && !allowedKinds.has(item.kind)
                 ? 'kind-not-allowed'
                 : request.minimumRecallability !== undefined && recallability < request.minimumRecallability
                   ? 'memory-faded'
                   : undefined
+  }
+  function assess(item: MemoryItem) {
+    const sourceId = memorySourceId(item.memoryId)
+    const deniedReason = denial(item)
     sequence += 1
     if (deniedReason !== undefined) {
       events.push(event(traceId, sequence, time, 'activation.candidate_assessed', policyVersion, [sourceId], {
         candidateState: 'denied', reasonCode: deniedReason,
       }))
-      continue
+      return
     }
+    const recallability = memoryRecallabilityAt(item, time)
     const estimatedTokens = estimate(item)
     if (!Number.isInteger(estimatedTokens) || estimatedTokens < 0) {
       throw new RangeError(`Memory activation estimate for '${String(item.memoryId)}' must be a non-negative integer`)
     }
     const score = accessibilityScore(item, time, accessibilityPolicy)
+    const feedback = item.policyVersion === CONVERSATION_PREFERENCE_POLICY ? request.preferenceFeedback?.get(item.memoryId) : undefined
+    const feedbackBalance = feedback ? feedback.support - feedback.concerns : 0
     events.push(event(traceId, sequence, time, 'activation.candidate_assessed', policyVersion, [sourceId], {
       candidateState: 'assessed', reasonCode: 'scope-and-state-match', data: {
         estimatedTokens, importance: item.importance ?? 0.5, recallability,
         ...(score === undefined ? {} : { accessibilityScore: score, ...policyData(accessibilityPolicy) }),
+        ...(feedback === undefined ? {} : { sceneFeedback: { support: feedback.support, concerns: feedback.concerns, balance: feedbackBalance } }),
       },
     }))
-    eligible.push({ item, sourceId, estimatedTokens, recallability, ...(score === undefined ? {} : { accessibilityScore: score }) })
+    eligible.push({ item, sourceId, estimatedTokens, recallability, feedbackBalance,
+      ...(score === undefined ? {} : { accessibilityScore: score }) })
+  }
+  const offered = episodes.map(episode => episode.sourceId)
+  if (query === undefined || offered.length) {
+    const refs = query === undefined ? [...all.map(i => memorySourceId(i.memoryId)), ...offered] : offered
+    events.push(event(traceId, ++sequence, time, 'activation.candidates_found', policyVersion, refs, {
+      candidateState:'discovered', data:{count:refs.length, source:query === undefined
+        ? episodes.length ? 'confirmed-memory-and-session-episodes' : 'confirmed-memory-snapshot' : 'session-episodes'},
+    }))
+  }
+  if (query === undefined) {
+    for (const item of all) assess(item)
+  } else {
+    const relevance = new Map<string, number>()
+    for (const item of all) {
+      if (denial(item)) continue
+      const hits = match(item)
+      if (!hits.length && !item.pinned) continue
+      const score = hits.reduce((n, hit) => n + hit.contentMatches + hit.applicabilityMatches, 0)
+      if (score) relevance.set(item.memoryId, score)
+      events.push(event(traceId, ++sequence, time, 'activation.candidates_found', policyVersion, [memorySourceId(item.memoryId)], {
+        candidateState:'discovered', reasonCode:score ? 'request-direct-hit' : 'pinned-memory',
+        data:{sourceRevision:item.revision, hits, matchCount:score,
+          ...(item.policyVersion === CONVERSATION_PREFERENCE_POLICY && { matchKind: 'conversation-scene' }),
+          ...(item.policyVersion === TASK_CONTINUATION_POLICY && { matchKind: 'task-name' })},
+      }))
+      assess(item)
+    }
+    const seeds = eligible.filter(c => relevance.has(c.item.memoryId)).sort((a,b) =>
+      relevance.get(b.item.memoryId)! - relevance.get(a.item.memoryId)! || compareCandidates(a,b,accessibilityPolicy))
+    const known = new Set(eligible.map(c => String(c.item.memoryId)))
+    for (const reached of walkMemoryRelations(seeds.map(c => c.item), known, byId, item => !denial(item), limits)) {
+      const {from, visit, reason} = reached
+      const fromId = memorySourceId(from.item.memoryId)
+      const path = {rootId:memorySourceId(from.root.memoryId), rootRank:from.rootRank, fromRevision:from.item.revision, depth:from.depth + 1, visit}
+      if (!('target' in reached)) {
+        events.push(event(traceId, ++sequence, time, 'activation.candidate_filtered', policyVersion, [fromId], {
+          reasonCode:reason, data:{...path, ...limits},
+        }))
+        continue
+      }
+      const {target, relation} = reached
+      events.push(event(traceId, ++sequence, time, 'activation.relation_expanded', policyVersion, [fromId, memorySourceId(target.memoryId)], {
+        reasonCode:reason, ...(reason === 'relation-discovery' && {candidateState:'discovered'}),
+        data:{...path, relationId:memoryRelationId(from.item.memoryId, relation.relationId), relationKind:relation.kind,
+          targetRevision:target.revision, evidenceIds:relation.sourceEvidence.filter(e => e.sourceKind !== 'unknown').map(e => e.evidenceId)},
+      }))
+      if (reason === 'relation-discovery') assess(target)
+    }
+    if (!eligible.length && !offered.length) events.push(event(traceId, ++sequence, time, 'activation.candidates_found', policyVersion, [], {
+      reasonCode:'no-recall-match', data:{count:0},
+    }))
   }
   eligible.sort((left, right) => compareCandidates(left, right, accessibilityPolicy))
-  const activeIds = new Set(eligible.map(candidate => String(candidate.item.memoryId)))
+  const activeById = new Map(eligible.map(candidate => [candidate.item.memoryId, candidate]))
   const blockedByConflict = new Set<string>()
   for (const candidate of eligible) {
     for (const relation of candidate.item.relations ?? []) {
-      const target = byId.get(String(relation.targetMemoryId))
-      if (target === undefined || !activeIds.has(String(target.memoryId))) continue
-      const targetSourceId = memorySourceId(target.memoryId)
-      sequence += 1
-      events.push(event(traceId, sequence, time, 'activation.relation_expanded', policyVersion, [candidate.sourceId, targetSourceId], {
-        data: { relationKind: relation.kind, targetMemoryId: String(target.memoryId) },
-      }))
+      if (query !== undefined && relation.kind !== 'contradicts') continue
+      const targetCandidate = activeById.get(relation.targetMemoryId)
+      if (!targetCandidate) continue
+      const target = targetCandidate.item
+      const targetSourceId = targetCandidate.sourceId
+      if (query === undefined) {
+        events.push(event(traceId, ++sequence, time, 'activation.relation_expanded', policyVersion, [candidate.sourceId, targetSourceId], {
+          data: { relationId: memoryRelationId(candidate.item.memoryId, relation.relationId), relationKind: relation.kind, targetMemoryId: String(target.memoryId) },
+        }))
+      }
       if (relation.kind !== 'contradicts') continue
-      const targetCandidate = eligible.find(value => value.item.memoryId === target.memoryId)
-      if (targetCandidate === undefined || compareCandidates(candidate, targetCandidate, accessibilityPolicy) <= 0) continue
+      if (compareCandidates(candidate, targetCandidate, accessibilityPolicy) <= 0) continue
       blockedByConflict.add(String(candidate.item.memoryId))
       sequence += 1
       events.push(event(traceId, sequence, time, 'activation.candidate_filtered', policyVersion, [candidate.sourceId, targetSourceId], {
@@ -251,38 +338,43 @@ export function prepareDeterministicMemoryActivation(
     }))
   }
   const selected: Candidate[] = []
-  const omitted: Candidate[] = []
+  const selectedEpisodes: (EpisodeContextCandidate & { estimatedTokens: number })[] = []
+  const omitted: { sourceId: CognitiveSourceId; reasonCode: string; estimatedTokens: number }[] = []
   let usedTokens = 0
+  let budgetOrder = 0
+  function admit(sourceId: CognitiveSourceId, estimatedTokens: number, pool: 'memory' | 'diary' | 'episode', estimateMethod: string) {
+    const selectedBefore = selected.length + selectedEpisodes.length
+    const usedBefore = usedTokens
+    const reasonCode = request.maxCandidates !== undefined && selectedBefore >= request.maxCandidates
+      ? 'candidate-limit' : usedBefore + estimatedTokens > request.budgetTokens ? 'budget-exceeded' : undefined
+    if (reasonCode) omitted.push({ sourceId, estimatedTokens, reasonCode })
+    else usedTokens += estimatedTokens
+    events.push(event(traceId, ++sequence, time, reasonCode ? 'activation.candidate_filtered' : 'activation.budget_selected', policyVersion, [sourceId], {
+      candidateState: reasonCode ? 'omitted' : 'selected', ...(reasonCode && { reasonCode }),
+      data: { budgetOrder: ++budgetOrder, pool, estimateMethod, estimatedTokens, budgetTokens: request.budgetTokens, usedBefore,
+        usedAfter: usedTokens, selectedBefore, ...(request.maxCandidates !== undefined && { maxCandidates: request.maxCandidates }) },
+    }))
+    return reasonCode === undefined
+  }
   for (const candidate of activated) {
-    const atLimit = request.maxCandidates !== undefined && selected.length >= request.maxCandidates
-    if (!atLimit && usedTokens + candidate.estimatedTokens <= request.budgetTokens) {
-      selected.push(candidate)
-      usedTokens += candidate.estimatedTokens
-    } else {
-      omitted.push(candidate)
+    if (admit(candidate.sourceId, candidate.estimatedTokens, 'memory', request.estimateTokens ? 'custom' : 'utf16-quarter')) selected.push(candidate)
+  }
+  for (const episode of episodes) {
+    const estimatedTokens = Math.ceil(new TextEncoder().encode(episode.text).byteLength / 2) + 16
+    events.push(event(traceId, ++sequence, time, 'activation.candidate_assessed', policyVersion, [episode.sourceId], {
+      candidateState: 'activated', reasonCode: 'relevant-session-episode',
+    }))
+    if (admit(episode.sourceId, estimatedTokens, episode.diary ? 'diary' : 'episode', 'utf8-half-plus-16')) {
+      selectedEpisodes.push({ ...episode, estimatedTokens })
     }
   }
+  const selectedRefs = [...selected, ...selectedEpisodes].map(candidate => candidate.sourceId)
   sequence += 1
-  events.push(event(traceId, sequence, time, 'activation.budget_selected', policyVersion, selected.map(candidate => candidate.sourceId), {
+  events.push(event(traceId, sequence, time, 'activation.budget_selected', policyVersion, selectedRefs, {
     candidateState: 'selected',
     data: { estimatedTokens: usedTokens, budgetTokens: request.budgetTokens },
   }))
-  for (const candidate of omitted) {
-    sequence += 1
-    events.push(event(traceId, sequence, time, 'activation.candidate_filtered', policyVersion, [candidate.sourceId], {
-      candidateState: 'omitted', reasonCode: request.maxCandidates !== undefined && selected.length >= request.maxCandidates
-        ? 'candidate-limit'
-        : 'budget-exceeded',
-    }))
-  }
   const manifestId = ContextManifestId(`manifest:${request.requestId}`)
-  const omittedReasons = omitted.map(candidate => ({
-    sourceId: candidate.sourceId,
-    estimatedTokens: candidate.estimatedTokens,
-    reasonCode: request.maxCandidates !== undefined && selected.length >= request.maxCandidates
-      ? 'candidate-limit'
-      : 'budget-exceeded',
-  }))
   sequence += 1
   const manifest = compileContextManifest({
     manifestId,
@@ -293,13 +385,15 @@ export function prepareDeterministicMemoryActivation(
     compilerVersion,
     budgetTokens: request.budgetTokens,
     selected,
-    omitted: omittedReasons,
+    episodes: selectedEpisodes,
+    omitted,
   })
-  events.push(event(traceId, sequence, time, 'activation.compiled', policyVersion, selected.map(candidate => candidate.sourceId), {
-    candidateState: 'compiled', data: { manifestId: String(manifestId), fragmentCount: manifest.fragments.length, omissionCount: manifest.omissions?.length ?? 0 },
+  events.push(event(traceId, sequence, time, 'activation.compiled', policyVersion, selectedRefs, {
+    candidateState: 'compiled', data: { manifestId: String(manifestId), fragmentCount: manifest.fragments.length,
+      fragmentIds: manifest.fragments.map(fragment => fragment.fragmentId), omissionCount: manifest.omissions?.length ?? 0 },
   }))
   sequence += 1
-  events.push(event(traceId, sequence, time, 'activation.validated', policyVersion, selected.map(candidate => candidate.sourceId), {
+  events.push(event(traceId, sequence, time, 'activation.validated', policyVersion, selectedRefs, {
     data: { permission: 'passed', budget: 'passed', sessionWatermark: request.sessionWatermark },
   }))
   const trace: ActivationTrace = {
@@ -322,5 +416,5 @@ export function prepareDeterministicMemoryActivation(
   }
   activationTraceSchema.parse(trace)
   contextManifestSchema.parse(manifest)
-  return { trace, manifest, selectedItems: selected.map(candidate => candidate.item) }
+  return { trace, manifest, selectedItems: selected.map(candidate => candidate.item), ...(selectedEpisodes.length ? { selectedEpisodes } : {}) }
 }

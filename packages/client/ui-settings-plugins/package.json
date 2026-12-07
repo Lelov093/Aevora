@@ -35,7 +35,10 @@
       "platform": "web"
     }
   },
-  "scripts": {},
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  },
   "license": "MIT",
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"

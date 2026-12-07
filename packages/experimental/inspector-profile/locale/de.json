@@ -2,6 +2,6 @@
   "meta": {
     "title": "Entwicklertools",
     "description": "Untersuchen und debuggen Sie rohe Sitzungsdaten, gruppierte Chat-Nachrichten und das NodeJS-Backend.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

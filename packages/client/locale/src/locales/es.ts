@@ -38,6 +38,8 @@ export const es = {
   'aevora.pending': "Pendiente",
   'aevora.account.title': "Cuenta de Aevora",
   'aevora.account.pending': "Las cuentas de Aevora aún no están conectadas. Las funciones locales no requieren iniciar sesión. Configure los modelos por separado en Ajustes.",
+  'aevora.companion.show': 'Mostrar compañero',
+  'aevora.companion.unavailable': 'No se pudo mostrar el compañero. Inténtalo de nuevo.',
   'aevora.feedback.title': "Comentarios",
   'aevora.feedback.pending': "El canal de comentarios de Aevora aún no está conectado.",
   'aevora.rating.title': "Valorar respuesta",

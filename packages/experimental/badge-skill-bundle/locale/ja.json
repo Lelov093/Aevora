@@ -2,6 +2,6 @@
   "meta": {
     "title": "DSH バッジスキル",
     "description": "エージェントが文書や PR などの成果物に「powered by dsh」バッジを追加できます。",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

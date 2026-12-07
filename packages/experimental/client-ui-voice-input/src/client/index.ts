@@ -5,6 +5,7 @@ import turnsRemote from '@deepseek-ai/dsh-experimental-voice-turns/remote'
 import { mountVoiceInput } from './mount.ts'
 
 export { inject } from './mount.ts'
+export type { CompanionVoice, CompanionVoiceState } from './companion.ts'
 
 /**
  * Activate the experimental microphone contribution.

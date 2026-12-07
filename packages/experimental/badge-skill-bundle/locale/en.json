@@ -2,6 +2,6 @@
   "meta": {
     "title": "DSH badge skill",
     "description": "Let agents add a “powered by dsh” badge to documents, pull requests, and other outputs.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

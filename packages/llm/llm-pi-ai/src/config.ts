@@ -26,6 +26,7 @@ import {
   CACHE_CONTROL_FORMATS,
   CHAT_TEMPLATE_VARS,
   MAX_TOKENS_FIELDS,
+  MODEL_MODALITY_NAME,
   MODALITIES,
   PiAiCatalogError,
   resolveRouteModels,
@@ -299,6 +300,11 @@ const reasoningEfforts = z.dict(
   z.union(THINKING_LEVELS),
 ) as unknown as z<PiAiReasoningEfforts>
 
+const modelModalities = z.object({
+  input: z.array(z.string().pattern(MODEL_MODALITY_NAME)),
+  output: z.array(z.string().pattern(MODEL_MODALITY_NAME)),
+})
+
 /** The fields a `models` entry and a `modelOverrides` value share; only the id's home differs. */
 const modelFields = {
   name: z.string(),
@@ -308,6 +314,8 @@ const modelFields = {
   // materializes `[]` for an absent array, and resolution reads that as "no
   // answer here" so the catalog entry below still applies.
   input: z.array(z.union(MODALITIES)),
+  supportedModalities: modelModalities,
+  enabledModalities: modelModalities,
   // The union, not a bare dict: schemastery materializes an absent dict as
   // `{}`, and absent must stay distinguishable — it means "inherit the
   // installed catalog's capability", while `false` disables reasoning.

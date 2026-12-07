@@ -9,6 +9,13 @@
   height: calc(28px + var(--dsh-content-font-delta, 0px));
 }
 
+.source {
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+.source:empty { display: none; }
+
 /* The user clock keeps the secondary tier. */
 .timeStart {
   padding-right: 12px;

@@ -18,15 +18,18 @@
  * rows the user can still fill in by hand.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-api-remotes/client'
-import { AnimatedRows, Button, IconPlusOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { LlmDiscoveredModel, LlmModelDiscoveryRequest } from '@deepseek-ai/dsh-api-remotes/client'
+import { AnimatedRows, Button, IconCheckOutlineRegular, IconPlusOutlineRegular, Modal, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatCapacity, parseCapacity } from './DeepSeekModelsEditor.tsx'
-import type { ModelsOperations } from './operations.ts'
+import type { ModelDiscoveryOutcome, ModelsOperations } from './operations.ts'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import type { en } from './locales.ts'
 import { ModelRow } from './ModelRow.tsx'
+import { ModelModalityFieldset } from './ModelModalityFields.tsx'
+import { confirmModelModality, initialModalities, modalityDirections, modalityLabel, modelModalities, setModelModality } from './model-modalities.ts'
+import type { ModalityDirection } from './model-modalities.ts'
 import { useModelRows } from './useModelRows.ts'
 import type { CapacityField } from './useModelRows.ts'
 import styles from './ModelsSection.module.css'
@@ -85,6 +88,8 @@ export interface ModelListEditorProps {
   overridden?: boolean
   /** Replace the drafted rows. */
   onChange: (models: ModelDraft[]) => void
+  /** Record successful automatic discovery on the owning form's latest draft. */
+  onDetected?: (models: readonly LlmDiscoveredModel[]) => void
   /** Remove the user-owned array and return to inheritance; absent on a create. */
   onReset?: () => void
   /** Endpoint facts for the fetch action. */
@@ -135,14 +140,25 @@ function capacitySpelling(value: number | undefined): string {
   return value === undefined ? '' : formatCapacity(value)
 }
 
-/** Adopt a candidate, preserving disclosed capacities and input types. */
+/** Adopt a candidate with its disclosed capabilities and text-only initial preferences. */
 function adopt(candidate: LlmDiscoveredModel): ModelDraft {
   return {
     id: candidate.id,
     ...candidate.name === undefined ? {} : { name: candidate.name },
     ...candidate.contextWindow === undefined ? {} : { contextWindow: candidate.contextWindow },
     ...candidate.maxTokens === undefined ? {} : { maxTokens: candidate.maxTokens },
-    ...candidate.inputModalities === undefined ? {} : { input: [...candidate.inputModalities] },
+    ...initialModalities(candidate),
+  }
+}
+
+function listableAddress(address: string | undefined): boolean {
+  if (!address) return false
+  try {
+    const url = new URL(address)
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.username === '' && url.password === ''
+  } catch (error) {
+    if (error instanceof TypeError) return false
+    throw error
   }
 }
 
@@ -154,6 +170,19 @@ function adopt(candidate: LlmDiscoveredModel): ModelDraft {
 export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const { models, onChange, probe, operations, t, disabled, onBusyChange } = props
   const { catalogProvider } = props
+  const { provider, baseURL, api, apiKey, settingsNs } = probe
+  const request = useMemo<LlmModelDiscoveryRequest>(() => ({
+    ...provider === undefined ? {} : { provider },
+    ...baseURL ? { baseURL, preferEndpoint: true } : {},
+    ...api === undefined ? {} : { api },
+    ...apiKey === undefined ? {} : { apiKey },
+  }), [provider, baseURL, api, apiKey, settingsNs])
+  const [discovery, setDiscovery] = useState<{ request: LlmModelDiscoveryRequest; answer?: ModelDiscoveryOutcome } | undefined>(undefined)
+  const pendingRead = useRef<{ request: LlmModelDiscoveryRequest; result: Promise<ModelDiscoveryOutcome>; persist: boolean } | undefined>(undefined)
+  useEffect(() => () => { if (pendingRead.current?.request === request) pendingRead.current = undefined }, [request])
+  const currentDiscovery = discovery?.request === request ? discovery : undefined
+  const [picker, setPicker] = useState<{ request: LlmModelDiscoveryRequest; models: readonly LlmDiscoveredModel[] } | undefined>(undefined)
+  const candidates = picker?.request === request ? picker.models : undefined
   const [busy, setBusy] = useState(false)
   useEffect(() => { onBusyChange(busy) }, [busy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
@@ -172,14 +201,31 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     return () => { current = false }
   }, [catalogProvider, operations, probe.settingsNs])
   const catalog = inheritedCatalog?.provider === catalogProvider ? inheritedCatalog?.models : undefined
-  const inputDefaults = useMemo(() => new Map(catalog?.map(model => [model.id, model.inputModalities])), [catalog])
-  const [candidates, setCandidates] = useState<readonly LlmDiscoveredModel[] | undefined>(undefined)
+  const inherited = useMemo(() => new Map(catalog?.map(model => [model.id, model])), [catalog])
+  const discovered = useMemo(() => new Map(currentDiscovery?.answer?.kind === 'found'
+    ? currentDiscovery.answer.models.map(model => [model.id, model]) : []), [currentDiscovery])
   // Candidates whose checkbox the user flipped from its default. The default
   // is read from the list at render, so a row drafted while the fetch was in
   // flight opens checked rather than being removed by a stale selection.
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set())
   const [candidateQuery, setCandidateQuery] = useState('')
   const rowState = useModelRows(models, onChange, disabled)
+  const [batchSelection, setBatchSelection] = useState<ReadonlySet<number> | undefined>(undefined)
+  const activeBatchRows = rowState.rows.filter(row => batchSelection?.has(row.key) && textOf(row.model, 'id').length > 0)
+  const mediaFor = (row: ModelDraft) => {
+    const id = textOf(row, 'id')
+    const original = inherited.get(id) ?? (catalogProvider !== undefined && !request.preferEndpoint ? discovered.get(id) : undefined)
+    return modelModalities(row, discovered.get(id) ?? original, original?.inputModalities ?? props.defaultInput)
+  }
+
+  const updateRow = (index: number, next: ModelDraft): void => {
+    onChange(models.map((row, at) => at === index ? next : row))
+  }
+
+  const toggleBatch = (kind: ModalityDirection, name: string, enabled: boolean): void => {
+    onChange(rowState.rows.map(({ key, model }) => batchSelection?.has(key)
+      ? setModelModality(model, mediaFor(model), kind, name, enabled) : model))
+  }
 
   const editCapacity = (index: number, field: CapacityField, text: string): void => {
     rowState.edit(index, field, text)
@@ -200,28 +246,54 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       const cleared = new Set(
         Object.entries(next).filter(([, value]) => value === undefined || value === '').map(([key]) => key),
       )
+      const edited = { ...model, ...next }
+      if (typeof next.id === 'string' && next.id !== model.id) {
+        Reflect.deleteProperty(edited, 'input')
+        Reflect.deleteProperty(edited, 'supportedModalities')
+        Object.assign(edited, initialModalities(discovered.get(next.id) ?? inherited.get(next.id)))
+      }
       return Object.fromEntries(
-        Object.entries({ ...model, ...next }).filter(([key]) => !cleared.has(key)),
+        Object.entries(edited).filter(([key]) => !cleared.has(key)),
       )
     }))
+  }
+
+  const discover = (persist = false): Promise<ModelDiscoveryOutcome> => {
+    if (pendingRead.current?.request === request) {
+      if (persist) pendingRead.current.persist = true
+      return pendingRead.current.result
+    }
+    setDiscovery({ request })
+    const result = operations.discoverModels(settingsNs, request).catch((): ModelDiscoveryOutcome => ({
+      kind: 'refused', message: t('modelMediaDetectionFailed'),
+    }))
+    const pending = { request, result, persist }
+    pendingRead.current = pending
+    return result.then((answer) => {
+      if (pendingRead.current === pending) {
+        pendingRead.current = undefined
+        setDiscovery({ request, answer })
+        if (pending.persist && answer.kind === 'found') props.onDetected?.(answer.models)
+      }
+      return answer
+    })
+  }
+
+  const detect = (id: string): void => {
+    if (disabled || props.probeBlocked !== undefined || id.trim().length === 0 || currentDiscovery !== undefined || !listableAddress(baseURL)) return
+    void discover(true)
   }
 
   const fetchModels = async (): Promise<void> => {
     setBusy(true)
     setFailure(undefined)
     try {
-      const answer = await operations.discoverModels(probe.settingsNs, {
-        ...probe.provider === undefined ? {} : { provider: probe.provider },
-        ...probe.baseURL === undefined || probe.baseURL.length === 0 ? {} : { baseURL: probe.baseURL },
-        ...probe.api === undefined ? {} : { api: probe.api },
-        ...probe.apiKey === undefined ? {} : { apiKey: probe.apiKey },
-      })
+      const answer = await discover()
       if (answer.kind === 'refused') {
         setFailure(answer.message)
         return
       }
       const found = answer.models
-      if (catalogProvider !== undefined) setInheritedCatalog({ provider: catalogProvider, models: found })
       if (found.length === 0) {
         setFailure(t('fetchEmpty'))
         return
@@ -229,14 +301,14 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       setCandidateQuery('')
       setFlipped(new Set())
       // A listing may repeat an id; the picker and the list hold each model once.
-      setCandidates([...new Map(found.map(model => [model.id, model])).values()])
+      setPicker({ request, models: [...new Map(found.map(model => [model.id, model])).values()] })
     } finally {
       setBusy(false)
     }
   }
 
   const closePicker = (): void => {
-    setCandidates(undefined)
+    setPicker(undefined)
     setFlipped(new Set())
     setCandidateQuery('')
   }
@@ -306,6 +378,8 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   // A route the adapter already describes answers without an endpoint; only a
   // draft with neither has nothing to ask about.
   const askable = probe.provider !== undefined || (probe.baseURL !== undefined && probe.baseURL.length > 0)
+  const identifiedRows = rowState.rows.filter(row => textOf(row.model, 'id').length > 0)
+  const allBatchSelected = identifiedRows.length > 0 && activeBatchRows.length === identifiedRows.length
   return (
     <section className={styles['modelCatalog']} aria-label={t('models')}>
       <div className={styles['modelListHead']}>
@@ -325,7 +399,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               type="button"
               className={styles['linkButton']}
               disabled={disabled}
-              onClick={() => { rowState.reset(); props.onReset?.() }}
+              onClick={() => { setBatchSelection(undefined); rowState.reset(); props.onReset?.() }}
             >
               {t('resetModels')}
             </button>
@@ -342,10 +416,40 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         >
           {busy ? t('fetching') : t('fetchModels')}
         </button>
+        {identifiedRows.length > 1 && (
+          <button type="button" className={styles['linkButton']} aria-expanded={batchSelection !== undefined}
+            disabled={disabled} onClick={() => { setBatchSelection(batchSelection === undefined ? new Set() : undefined) }}>
+            {t('modelBatchCapabilities')}
+          </button>
+        )}
       </div>
       {models.length === 0 ? <p className={styles['modelEmpty']}>{t('modelsEmpty')}</p> : null}
+      {batchSelection !== undefined && identifiedRows.length > 0 && (
+        <div className={styles['modelBatch']}>
+          <span className={styles['modelBatchRow']}>
+            <span>{t('modelBatchSelectAll')}</span>
+            <Switch label={t('modelBatchSelectAll')} checked={allBatchSelected} disabled={disabled}
+              onChange={next => { setBatchSelection(new Set(next ? identifiedRows.map(row => row.key) : [])) }} />
+          </span>
+          {modalityDirections.map(kind => {
+            const media = activeBatchRows.map(({ model }) => mediaFor(model))
+            const names = [...new Set(media.flatMap(row => row.supported[kind]))].filter(name => name !== 'text')
+            if (names.length === 0) return null
+            return (
+              <ModelModalityFieldset key={kind} direction={kind} t={t} disabled={disabled} choices={names.map(name => {
+                const targets = media.filter(row => row.supported[kind].includes(name))
+                const enabled = targets.filter(row => row.enabled[kind].includes(name)).length
+                return { name, checked: enabled === targets.length, mixed: enabled > 0 && enabled < targets.length }
+              })} onToggle={(name, next) => { toggleBatch(kind, name, next) }} />
+            )
+          })}
+        </div>
+      )}
       <AnimatedRows className={styles['modelList'] as string} rowKeys={rowState.rows.map(row => String(row.key))} ready resetKey="">
-        {rowState.rows.map(({ model, key, expanded, order }, index) => (
+        {rowState.rows.map(({ model, key, expanded, order }, index) => {
+          const id = textOf(model, 'id')
+          const media = mediaFor(model)
+          return (
           <ModelRow
             key={key}
             rowKey={key}
@@ -353,8 +457,21 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
             model={model}
             position={index + 1}
             inputField="input"
-            inputFallback={inputDefaults.get(textOf(model, 'id')) ?? props.defaultInput}
-            inputLoading={catalogProvider !== undefined && catalog === undefined}
+            modalities={{ media,
+              pending: (currentDiscovery !== undefined && currentDiscovery.answer === undefined)
+                || (catalogProvider !== undefined && catalog === undefined),
+              onToggle: (kind, name, next) => { updateRow(index, setModelModality(model, media, kind, name, next)) },
+              onConfirm: (kind, name, next) => { updateRow(index, confirmModelModality(model, media, kind, name, next)) },
+            }}
+            {...batchSelection === undefined || id.length === 0 ? {} : {
+              selectedForBatch: batchSelection.has(key),
+              onSelectForBatch: (selected: boolean) => {
+                const next = new Set(batchSelection)
+                if (selected) next.add(key)
+                else next.delete(key)
+                setBatchSelection(next)
+              },
+            }}
             reasoningLevels={props.reasoningLevels}
             expanded={expanded}
             disabled={disabled}
@@ -370,20 +487,22 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               onChange: (text) => { editCapacity(index, 'maxTokens', text) },
             }}
             onFieldChange={(field, value) => { patch(index, { [field]: value }) }}
-            onChange={(next) => { onChange(models.map((row, at) => at === index ? next : row)) }}
-            onToggle={() => { rowState.toggle(index) }}
+            onIdBlur={detect}
+            onChange={next => { updateRow(index, next) }}
+            onToggle={() => { rowState.toggle(index); if (!expanded) detect(id) }}
             onRemove={() => {
               onChange(models.filter((_model, at) => at !== index))
               rowState.forget(new Set([index]))
             }}
           />
-        ))}
+          )
+        })}
       </AnimatedRows>
       <button
         type="button"
         className={styles['addModelButton']}
         disabled={disabled}
-        onClick={() => { onChange([...models, { id: '' }]) }}
+        onClick={() => { onChange([...models, { id: '', ...initialModalities() }]) }}
       >
         <IconPlusOutlineRegular size={14} />
         {t('addModel')}
@@ -435,13 +554,22 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               {visibleCandidates.map(candidate => (
                 <li key={candidate.id} className={styles['candidate']}>
                   <label className={styles['candidateLabel']}>
-                    <input
-                      type="checkbox"
-                      checked={isPicked(candidate.id)}
-                      onChange={() => { toggle(candidate.id) }}
-                    />
-                    <span className={styles['candidateId']} title={candidate.name ?? candidate.id}>
-                      {candidate.id}
+                    <span className={styles['candidateControl']}>
+                      <input type="checkbox" aria-label={candidate.id} checked={isPicked(candidate.id)} onChange={() => { toggle(candidate.id) }} />
+                      <span className={styles['candidateMark']} aria-hidden="true"><IconCheckOutlineRegular size={12} /></span>
+                    </span>
+                    <span className={styles['candidateDetails']}>
+                      <span className={styles['candidateId']} title={candidate.name ?? candidate.id}>{candidate.id}</span>
+                      {(candidate.modalities?.input ?? candidate.inputModalities) !== undefined && (
+                        <span className={styles['candidateModalities']}>
+                          {t('modelInputTypes')} · {(candidate.modalities?.input ?? candidate.inputModalities)?.map(name => modalityLabel(name, t)).join(' · ')}
+                        </span>
+                      )}
+                      {candidate.modalities?.output !== undefined && (
+                        <span className={styles['candidateModalities']}>
+                          {t('modelOutputTypes')} · {candidate.modalities.output.map(name => modalityLabel(name, t)).join(' · ')}
+                        </span>
+                      )}
                     </span>
                   </label>
                 </li>

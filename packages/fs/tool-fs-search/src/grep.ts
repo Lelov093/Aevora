@@ -275,10 +275,10 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:grep',
     order: ctx.systemPrompt.getSectionOrder('TOOL_GREP'),
-    text: ({ scope }) => ctx.tools.get('grep', scope) === undefined
+    text: ({ scope, toolSet }) => ctx.tools.get('grep', scope, toolSet) === undefined
       ? ''
       : 'Use the grep tool — not shell grep or rg — to search file contents.'
-        + (ctx.tools.get('read', scope) === undefined ? '' : ' Use read on a matched file when you need surrounding context.'),
+        + (ctx.tools.get('read', scope, toolSet) === undefined ? '' : ' Use read on a matched file when you need surrounding context.'),
   })
 
   const tool = defineTool({

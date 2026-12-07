@@ -2,6 +2,6 @@
   "meta": {
     "title": "Голосовой ввод",
     "description": "Транскрибируйте записи локально с помощью SenseVoice; при первом использовании требуется установка зависимостей.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

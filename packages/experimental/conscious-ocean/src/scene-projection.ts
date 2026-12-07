@@ -17,7 +17,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 export type OceanSceneLayer = 'world' | 'turn'
 
 /** State derived from recorded activation evidence, never from screen distance. */
-export type OceanSceneNodeState = 'idle' | 'active' | 'selected' | 'omitted'
+export type OceanSceneNodeState = 'idle' | 'discovered' | 'assessed' | 'active' | 'selected' | 'denied' | 'omitted'
 
 /** One renderer-neutral node in the first 3D slice. */
 export interface OceanSceneNode {
@@ -162,23 +162,50 @@ function nodePosition(
   ]
 }
 
-function eventSourceIds(overlay: OceanTurnOverlay): ReadonlySet<CognitiveSourceId> {
-  const ids = new Set<CognitiveSourceId>()
-  for (const event of overlay.events) for (const sourceId of event.sourceRefs) ids.add(sourceId)
-  return ids
+/** @param event - Recorded activation event. @returns Its candidate state, including stages implied by earlier trace formats. */
+export function recordedCandidateState(event: ActivationTraceEvent): ActivationCandidateState | undefined {
+  if (event.candidateState) return event.candidateState
+  if (event.stage === 'activation.candidates_found') return 'discovered'
+  if (event.stage === 'activation.compiled') return 'compiled'
+  if (event.stage === 'activation.budget_selected') return 'selected'
 }
 
-function omittedSourceIds(overlay: OceanTurnOverlay): ReadonlySet<CognitiveSourceId> {
-  const ids = new Set<CognitiveSourceId>()
-  for (const event of overlay.events) {
-    if (event.candidateState !== 'omitted') continue
-    for (const sourceId of event.sourceRefs) ids.add(sourceId)
+/** @param event - Recorded candidate decision. @returns Affected sources, excluding a conflict's comparison target. */
+export function decisionSubjects(event: ActivationTraceEvent) {
+  if (event.stage === 'activation.relation_expanded') {
+    return event.reasonCode === 'relation-discovery' && event.candidateState === 'discovered' ? event.sourceRefs.slice(1, 2) : []
   }
-  return ids
+  if (!recordedCandidateState(event)) return []
+  return event.stage === 'activation.candidate_filtered' ? event.sourceRefs.slice(0, 1) : event.sourceRefs
 }
 
-function selectedSourceIds(manifest: ContextManifest | undefined): ReadonlySet<CognitiveSourceId> {
-  return new Set(manifest?.fragments.flatMap(fragment => fragment.sourceRefs) ?? [])
+/** @param state - Recorded candidate state. @returns Whether this step shows the source entering the packed context. */
+export function entersContext(state: OceanSceneActivationProjection['state']) {
+  return state === 'selected' || state === 'compiled' || state === 'attached' || state === 'submitted'
+}
+
+function checkedRelations(world: CognitiveWorldSnapshot, events: readonly ActivationTraceEvent[]) {
+  const pairs = new Map<string, CognitiveWorldSnapshot['relations'][number][]>()
+  const result = new Set<CognitiveSourceId>()
+  for (const relation of world.relations) {
+    if (relation.visibility !== 'visible') continue
+    const key = JSON.stringify([relation.fromId, relation.toId])
+    const matches = pairs.get(key) ?? []
+    matches.push(relation)
+    pairs.set(key, matches)
+  }
+  for (const event of events) {
+    if (event.stage !== 'activation.relation_expanded') continue
+    const [from, to] = event.sourceRefs
+    if (!from || !to) continue
+    const data = event.data
+    const id = data && typeof data === 'object' && 'relationId' in data ? data.relationId : undefined
+    const kind = data && typeof data === 'object' && 'relationKind' in data ? data.relationKind : undefined
+    const matches = (pairs.get(JSON.stringify([from, to])) ?? []).filter(edge =>
+      (id === undefined || edge.relationId === id) && (kind === undefined || (edge.memoryKind ?? edge.kind) === kind))
+    if (matches.length === 1) result.add(matches[0]!.relationId)
+  }
+  return result
 }
 
 function midpoint(positions: readonly (readonly [number, number, number])[]): readonly [number, number, number] {
@@ -219,11 +246,11 @@ function aggregationCorePosition(
   contextFragments: readonly OceanSceneContextFragment[],
 ): readonly [number, number, number] {
   const projectionPositions = activationProjections
-    .filter(projection => projection.state !== 'omitted')
+    .filter(projection => entersContext(projection.state))
     .map(projection => projection.position)
   if (projectionPositions.length > 0) return sparseCoreOffset(midpoint(projectionPositions), traceId, nodes, projectionPositions.length > 0)
   const eventPositions = traceEventObjects
-    .filter(event => event.sourceRefs.length > 0)
+    .filter(event => event.candidateState && entersContext(event.candidateState))
     .map(event => event.position)
   if (eventPositions.length > 0) return sparseCoreOffset(midpoint(eventPositions), traceId, nodes, true)
   const activeNodePositions = nodes
@@ -266,22 +293,23 @@ export function buildOceanSceneProjection(
   world: CognitiveWorldSnapshot,
   overlay: OceanTurnOverlay,
 ): OceanSceneProjection {
-  const activeIds = eventSourceIds(overlay)
-  const omittedIds = omittedSourceIds(overlay)
-  const selectedIds = selectedSourceIds(overlay.manifest)
+  const events = overlay.events.filter(event => event.traceId === overlay.traceId)
+  const states = new Map<CognitiveSourceId, OceanSceneNodeState>()
+  for (const event of events) {
+    const state = recordedCandidateState(event)
+    if (!state) continue
+    const nodeState = state === 'activated' ? 'active' : state === 'compiled' || state === 'attached' || state === 'submitted' ? 'selected' : state
+    for (const id of decisionSubjects(event)) states.set(id, nodeState)
+  }
+  for (const fragment of overlay.manifest?.fragments ?? []) for (const id of fragment.sourceRefs) states.set(id, 'selected')
+  const checked = checkedRelations(world, events)
   const nodes = world.nodes.map((node, index) => ({
     sourceId: node.sourceId,
     kind: node.kind,
     regionId: node.regionId,
     position: nodePosition(world, node.sourceId, node.regionId, index),
     layer: 'world' as const,
-    state: selectedIds.has(node.sourceId)
-      ? 'selected' as const
-      : omittedIds.has(node.sourceId)
-        ? 'omitted' as const
-        : activeIds.has(node.sourceId)
-          ? 'active' as const
-          : 'idle' as const,
+    state: states.get(node.sourceId) ?? 'idle',
     revision: node.revision,
     ...(node.scope === undefined ? {} : { scope: node.scope }),
     ...(node.evidence === undefined ? {} : { evidence: node.evidence }),
@@ -293,7 +321,7 @@ export function buildOceanSceneProjection(
     fromId: relation.fromId,
     toId: relation.toId,
     kind: relation.kind,
-    state: activeIds.has(relation.fromId) && activeIds.has(relation.toId) ? 'active' as const : 'dormant' as const,
+    state: checked.has(relation.relationId) ? 'active' as const : 'dormant' as const,
   }))
   const nodePositions = new Map(nodes.map(node => [String(node.sourceId), node.position] as const))
   const neighborhoods = world.neighborhoods.map((neighborhood) => {
@@ -317,7 +345,7 @@ export function buildOceanSceneProjection(
     }
   })
   const sourcePositions = new Map(nodes.map(node => [String(node.sourceId), node.position] as const))
-  const activationProjections = overlay.events.flatMap((event, eventIndex) => event.sourceRefs.flatMap((sourceId) => {
+  const activationProjections = events.flatMap((event, eventIndex) => decisionSubjects(event).flatMap((sourceId) => {
     const sourcePosition = sourcePositions.get(String(sourceId))
     if (sourcePosition === undefined) return []
     return [{
@@ -326,17 +354,17 @@ export function buildOceanSceneProjection(
       sourceId,
       eventSeq: event.eventSeq,
       stage: event.stage,
-      state: event.candidateState ?? 'observed' as const,
-      position: projectedPosition(sourcePosition, eventIndex, overlay.events.length),
+      state: recordedCandidateState(event) ?? 'observed' as const,
+      position: entersContext(recordedCandidateState(event) ?? 'observed') ? projectedPosition(sourcePosition, eventIndex, events.length) : sourcePosition,
     }]
   }))
-  const traceEventObjects = overlay.events.map((event, eventIndex) => ({
+  const traceEventObjects = events.map((event, eventIndex) => ({
     eventSeq: event.eventSeq,
     stage: event.stage,
     sourceRefs: event.sourceRefs,
     position: midpoint(event.sourceRefs.flatMap((sourceId) => {
       const position = sourcePositions.get(String(sourceId))
-      return position === undefined ? [] : [projectedPosition(position, eventIndex, overlay.events.length)]
+      return position === undefined ? [] : [event.candidateState && entersContext(event.candidateState) ? projectedPosition(position, eventIndex, events.length) : position]
     })),
     ...(event.candidateState === undefined ? {} : { candidateState: event.candidateState }),
     ...(event.reasonCode === undefined ? {} : { reasonCode: event.reasonCode }),
@@ -362,7 +390,7 @@ export function buildOceanSceneProjection(
     traceEventObjects,
     contextFragments,
     edges,
-    traceEvents: overlay.events,
+    traceEvents: events,
     ...(overlay.manifest === undefined ? {} : { manifest: overlay.manifest }),
     aggregationCore: {
       status: overlay.status,
@@ -370,8 +398,8 @@ export function buildOceanSceneProjection(
       position: corePosition,
       ...(overlay.manifest === undefined ? {} : { manifestId: overlay.manifest.manifestId }),
       fragmentCount: overlay.manifest?.fragments.length ?? 0,
-      provenanceStatus: overlay.events.length > 0 ? 'derived' : 'unavailable',
+      provenanceStatus: events.length > 0 ? 'derived' : 'unavailable',
     },
-    provenanceStatus: overlay.events.length > 0 ? 'derived' : 'unavailable',
+    provenanceStatus: events.length > 0 ? 'derived' : 'unavailable',
   }
 }

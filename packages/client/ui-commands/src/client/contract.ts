@@ -91,15 +91,9 @@ export interface ActionSpec {
 /** The UI behavior of a contribution or decoration. */
 export type CommandUiSpec = PopupSelectSpec | ActionSpec
 
-/**
- * One client-owned command contribution: a slash-menu entry whose behavior
- * lives entirely on the client (no host descriptor). Merged with the host
- * catalog by name — a collision with a host command fails loud at candidate
- * synthesis, never shadows. Row copy is read on every candidate pass, so a
- * locale change reaches the next menu open without re-registration.
- */
-export interface CommandContribution {
-  /** Command name without the leading slash (unique across contributions). */
+/** Identity, availability, and localized copy of a client-owned menu entry. */
+interface ContributionRow {
+  /** Stable name, unique across contributions and Host commands. */
   readonly name: string
   /** Localized menu row title; the name itself when absent. */
   label?(): string
@@ -109,9 +103,17 @@ export interface CommandContribution {
   readonly icon?: ComponentType<IconProps>
   /** Capability filter, called with a fresh projection per candidate pass. */
   available(session: ClientSessionContext): boolean
-  /** The command's UI behavior. */
-  readonly ui: CommandUiSpec
 }
+
+/**
+ * A client-owned action or popup. Read localized copy on each menu open.
+ * Launcher actions occupy their own section in the composer + menu and
+ * leave the draft and selection intact when invoked.
+ */
+export type CommandContribution = ContributionRow & (
+  | { readonly launcherSection?: never; readonly ui: CommandUiSpec }
+  | { readonly launcherSection: () => string; readonly ui: ActionSpec }
+)
 
 /**
  * A UI decoration hung on one HOST command: what its BARE invocation does on

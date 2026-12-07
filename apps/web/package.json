@@ -22,7 +22,9 @@
     "!dist/preview"
   ],
   "scripts": {
-    "build": "vite build"
+    "build": "vite build",
+    "dev": "vite",
+    "watch": "vite build --watch --no-emptyOutDir"
   },
   "license": "MIT",
   "devDependencies": {
@@ -46,6 +48,7 @@
     "@vitejs/plugin-react": "^4.7.0",
     "http-server": "^14.1.1",
     "fflate": "^0.8.2",
+    "playwright": "^1.49.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "sharp": "0.35.5",

@@ -216,6 +216,7 @@ export function apply(ctx: Context, config: Config): void {
   const auth = { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) }
   const adapter = new PiAiAdapter({
     profiles,
+    requiredTool: options => ctx.bail('llm/required-tool', options),
     resolveApiKey,
     auth,
     resolveAttachments: () => ctx.get('attachments'),
@@ -262,10 +263,13 @@ export function apply(ctx: Context, config: Config): void {
   /** Host-owned request inputs for discovery of one configured route. */
   const storedDiscoveryProfile = (
     provider: string | undefined,
+    baseURL: string | undefined,
   ): StoredModelDiscoveryProfile | undefined => {
     if (provider === undefined) return undefined
     const profile = profiles().get(provider)
     if (profile === undefined) return undefined
+    const storedBase = profile.baseURL ?? catalogProvider(provider)?.baseUrl
+    if (storedBase?.replace(/\/+$/, '') !== baseURL?.replace(/\/+$/, '')) return undefined
     return {
       headers: profile.headers,
       resolveApiKey: () => resolveApiKey(provider, profile),
@@ -279,7 +283,7 @@ export function apply(ctx: Context, config: Config): void {
   // Host rather than widening the discovery request.
   ctx.llm.registerModelDiscovery(settingsNs, (request, signal) => discoverModels(
     { ...request, ...signal === undefined ? {} : { signal } },
-    () => storedDiscoveryProfile(request.provider),
+    () => storedDiscoveryProfile(request.provider, request.baseURL),
   ))
   // Route effects bind to this apply fiber via the stable `ctx` reference,
   // even when a swap runs inside the scoped settings callback below. A bare

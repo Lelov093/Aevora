@@ -5,7 +5,7 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 import { decodePcm } from './audio.ts'
 import { speechDiagnostic, type SpeechDiagnostic } from './failure.ts'
-import type { VoicePlaybackState, VoicePauseId, VoicePauseReason, VoicePlaybackId } from './output.ts'
+import type { VoicePlaybackState, VoicePlaybackStop, VoicePauseId, VoicePauseReason, VoicePlaybackId } from './output.ts'
 
 type Handle = ReturnType<ClientRemote['tts']['stream']>
 type Frame = Handle extends AsyncIterable<infer Item> ? Item : never
@@ -26,9 +26,20 @@ export interface PlaybackPause {
 
 interface AudioOwner {
   audio: AudioContext
+  lifetime: AbortController
   tail: Promise<void>
   transitioning: boolean
   detach: () => void
+}
+
+async function changeAudio(owner: AudioOwner, change: () => Promise<void>): Promise<void> {
+  const signal = owner.lifetime.signal
+  if (signal.aborted) return
+  const cancelled = Promise.withResolvers<void>()
+  const cancel = (): void => { cancelled.resolve() }
+  signal.addEventListener('abort', cancel, { once: true })
+  try { await Promise.race([change(), cancelled.promise]) }
+  finally { signal.removeEventListener('abort', cancel) }
 }
 
 interface Scheduled {
@@ -80,7 +91,7 @@ export class StreamPlayback {
   /** Prepare the audio context during explicit user activation. */
   async prepare(): Promise<void> {
     const audio = this.createAudio()
-    const owner: AudioOwner = { audio, tail: Promise.resolve(), transitioning: false, detach: () => {} }
+    const owner: AudioOwner = { audio, lifetime: new AbortController(), tail: Promise.resolve(), transitioning: false, detach: () => {} }
     const changed = (): void => {
       const op = this.active
       if (op?.owner !== owner || owner.transitioning || audio.state === 'running') return
@@ -92,7 +103,7 @@ export class StreamPlayback {
     audio.addEventListener('statechange', changed)
     owner.detach = () => { audio.removeEventListener('statechange', changed) }
     this.audio = owner
-    const activation = audio.resume()
+    const activation = changeAudio(owner, () => audio.resume())
     owner.tail = activation.catch((_activationFailed: unknown) => { /* prepare reports this failure to its owner. */ })
     await activation
     if (this.audio !== owner) throw new Error('Speech activation was replaced')
@@ -126,7 +137,7 @@ export class StreamPlayback {
   private fail(op: Operation, error: unknown): void {
     if (this.active !== op || op.abort.signal.aborted) return
     const diagnostic = speechDiagnostic(error, 'playback', this.state.getSnapshot().usage)
-    this.stop()
+    this.stop('playback-failed')
     op.failed(diagnostic)
   }
 
@@ -150,7 +161,7 @@ export class StreamPlayback {
     op.deadline = setTimeout(() => {
       if (this.active !== op) return
       const usage = this.state.getSnapshot().usage
-      this.stop()
+      this.stop('playback-failed')
       op.failed({ reason: 'timeout', stage: 'playback', usage })
     }, op.limits.consumerTimeoutMs)
   }
@@ -164,8 +175,7 @@ export class StreamPlayback {
       if (this.active !== op || revision !== op.revision) return
       op.owner.transitioning = true
       try {
-        if (paused) await op.owner.audio.suspend()
-        else await op.owner.audio.resume()
+        await changeAudio(op.owner, () => paused ? op.owner.audio.suspend() : op.owner.audio.resume())
       } finally { op.owner.transitioning = false }
       if (this.active !== op || revision !== op.revision) return
       if (!paused && op.owner.audio.state !== 'running') throw new Error('Audio did not resume')
@@ -235,7 +245,7 @@ export class StreamPlayback {
    */
   confirmStop(hold: PlaybackPause): boolean {
     if (!this.matches(this.active, hold)) return false
-    this.stop()
+    this.stop('interruption')
     return true
   }
 
@@ -357,7 +367,7 @@ export class StreamPlayback {
       try { this.send(op, { kind: 'played', samples: played }) }
       catch (error) {
         const diagnostic = speechDiagnostic(error, 'playback', this.state.getSnapshot().usage)
-        this.stop()
+        this.stop('playback-failed')
         op.failed(diagnostic)
       }
     }
@@ -405,8 +415,10 @@ export class StreamPlayback {
     } finally { handle.dispose() }
   }
 
-  /** Stop every scheduled source and preserve only player-confirmed partial progress. */
-  stop(): void {
+  /** Stop every scheduled source and preserve player-confirmed partial progress.
+   * @param reason - action that stopped the queue.
+   */
+  stop(reason: VoicePlaybackStop = 'voice-ended'): void {
     const op = this.active
     if (op === undefined) return
     this.active = undefined
@@ -423,7 +435,7 @@ export class StreamPlayback {
     op.scheduled.length = 0
     op.commands.length = 0
     op.holds.clear()
-    this.state.set({ ...state, phase: 'idle', userPaused: false, candidatePaused: false, systemPaused: false, position, outcome: 'stopped' })
+    this.state.set({ ...state, phase: 'idle', userPaused: false, candidatePaused: false, systemPaused: false, position, outcome: 'stopped', stopReason: reason })
   }
 
   /** Stop streaming and release the user-activated context and all owned consumers. */
@@ -431,6 +443,7 @@ export class StreamPlayback {
     this.stop()
     const audio = this.audio
     this.audio = undefined
+    audio?.lifetime.abort()
     await Promise.allSettled(this.pending)
     if (audio !== undefined) {
       audio.detach()

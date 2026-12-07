@@ -37,10 +37,20 @@ const deliveryHistorySchema = z.object({
 export const scheduleTaskSchema = z.object({
   sessionId: z.string().min(1).transform(SessionId),
   record: recordSchema,
+  hostWake: z.object({
+    receiver: z.string().min(1),
+    reference: z.string().min(1),
+    occurrenceAt: instantSchema.optional(),
+    suspended: z.boolean().optional(),
+  }).strict().optional(),
   status: z.enum(['active', 'inactive']).default('active'),
   lastDelivery: deliveryReceiptSchema.optional(),
   deliveryHistory: deliveryHistorySchema.optional(),
-}).strict().refine((task) => {
+}).strict().refine(task => task.hostWake === undefined || task.record.kind === 'at', {
+  message: 'A Host wake must have one absolute target',
+}).refine(({ hostWake, record }) => hostWake?.occurrenceAt === undefined || hostWake.occurrenceAt < record.scheduledAt, {
+  message: 'A deferred Host wake target must follow its original occurrence',
+}).refine((task) => {
   if (task.deliveryHistory === undefined) return true
   const latest = task.deliveryHistory.records.at(-1)
   if (latest === undefined) return task.lastDelivery === undefined

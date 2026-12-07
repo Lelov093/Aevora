@@ -208,13 +208,15 @@ export class LocalAttachmentStore extends AttachmentStore {
     await this.compression.run(() => validateImageFile(input, this.imageLimits, this.normalizationPolicy))
   }
 
-  override async saveImages(inputs: readonly SaveImageAttachment[]): Promise<readonly ImageAttachmentRef[]> {
+  override async saveImages(inputs: readonly SaveImageAttachment[], signal?: AbortSignal): Promise<readonly ImageAttachmentRef[]> {
+    signal?.throwIfAborted()
     this.validateImageBatch(inputs)
     const prepared = await Promise.all(inputs.map(input => this.compression.run(
       () => prepareImageFile(input, this.imageLimits, this.normalizationPolicy),
     )))
     const refs: ImageAttachmentRef[] = []
-    for (const image of prepared) refs.push(await commitPreparedImageFile(this.root, image))
+    for (const image of prepared) refs.push(await commitPreparedImageFile(this.root, image, signal))
+    signal?.throwIfAborted()
     return refs
   }
 

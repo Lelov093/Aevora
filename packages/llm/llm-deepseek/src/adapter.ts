@@ -20,6 +20,7 @@ import { resolveRequestImageTarget } from './request-pricing.ts'
 
 /** DeepSeek provider using Messages content and native thinking replay. */
 export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapter {
+  override readonly supportsInlineImagesOnly = true
   private readonly files: DeepSeekFileStore
   private readonly imageAccess: ImageAttachmentAccessResolver = (ref) => {
     const attachments = this.dependencies.resolveAttachments?.()
@@ -92,8 +93,10 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
     options: GenerateOptions, connection: C, signal: AbortSignal, activity: () => void,
   ): AsyncGenerator<StreamChunk> {
     signal.throwIfAborted()
+    const inlineImagesOnly = options.inlineImagesOnly === true
+    const imageAccess = inlineImagesOnly ? () => undefined : this.imageAccess
     const { messages, versions } = await prepareImages(
-      options.messages, connection, options.model, this.dependencies.resolveAttachments?.(), this.imageAccess, signal,
+      options.messages, connection, options.model, this.dependencies.resolveAttachments?.(), imageAccess, signal,
     )
     const auth = await this.dependencies.resolveAuth(connection)
     try {
@@ -101,7 +104,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
         baseURL: connection.baseURL, headers: auth.headers,
       },
       connection.filePolicy, connection.filesApiTimeoutMs, signal, activity)
-      let inline = false
+      let inline = inlineImagesOnly
       while (true) {
         signal.throwIfAborted()
         files.beginAttempt()
@@ -116,18 +119,20 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
           }
         }
         const history = inline ? inlineImages(messages, versions, connection) : messages
-        const body = serialize(options, connection, history, versions, this.imageAccess, (reason) => {
+        const body = serialize(options, connection, history, versions, imageAccess, (reason) => {
           this.dependencies.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
         }, fileIds)
-        const extensions = await prepareRequestExtensions(body as Readonly<Record<string, DeepSeekLlmApiJson>>, {
-          signal,
-          ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
-          ...options.purpose === undefined ? {} : { purpose: options.purpose },
-        }, this.dependencies.prepareExtensions, (fields, error) => {
-          this.dependencies.onExtensionsOmitted?.({ provider: options.provider, model: options.model, fields, error })
-        }, (error) => {
-          this.dependencies.onExtensionsUnaccepted?.({ provider: options.provider, model: options.model, error })
-        })
+        const extensions = inlineImagesOnly
+          ? { payload: JSON.stringify(body), accept: () => Promise.resolve() }
+          : await prepareRequestExtensions(body as Readonly<Record<string, DeepSeekLlmApiJson>>, {
+            signal,
+            ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
+            ...options.purpose === undefined ? {} : { purpose: options.purpose },
+          }, this.dependencies.prepareExtensions, (fields, error) => {
+            this.dependencies.onExtensionsOmitted?.({ provider: options.provider, model: options.model, fields, error })
+          }, (error) => {
+            this.dependencies.onExtensionsUnaccepted?.({ provider: options.provider, model: options.model, error })
+          })
         signal.throwIfAborted()
         const betas = [
           ...fileIds !== undefined && fileIds.size > 0 ? [MESSAGES_FILES_BETA] : [],
@@ -155,7 +160,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
             // HTTP status is authoritative when a gateway does not return JSON.
           }
           const detail = providerErrorDetail(raw)
-          if (await files.retry(detail)) continue
+          if (!inline && await files.retry(detail)) continue
           const failure = providerError(raw, response.status, response.headers)
           const message = files.errorMessage(response.status, failure.message, detail)
           throw new LlmError(message, failure.code, { ...failure.failure, cause: new Error(text) })

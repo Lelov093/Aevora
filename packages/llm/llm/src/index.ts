@@ -51,7 +51,7 @@ export * from './assistant-stream.ts'
 export * from './message.ts'
 export * from './retry-policy.ts'
 export { BlockAssembler } from './assembler.ts'
-export { callConfigEquals, isAgentLoopRequest, markAgentLoopRequest } from './call-config.ts'
+export { auxiliaryCallOwner, markAuxiliaryRequest, callConfigEquals, isAgentLoopRequest, markAgentLoopRequest } from './call-config.ts'
 export type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults, LlmCallControls } from './call-config.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -60,6 +60,12 @@ declare module '@deepseek-ai/cordis' {
   }
 
   interface Events {
+    /**
+     * Require one advertised tool or a text-only answer on the current request.
+     * @mode bail
+     * @param options - Request being sent, after tool projection.
+     */
+    'llm/required-tool'(options: GenerateOptions): string | { kind: 'none' } | undefined
     /**
      * Waterfall around every streaming model call (retry, replay, routing).
      * Bound to the {@link LlmRuntime}; call `next()` to reach the resolved
@@ -206,6 +212,9 @@ export interface PreparedAdapterCall {
  * DeepSeek and library-backed pi-ai adapters meet this contract through different internals.
  */
 export abstract class LlmAdapter {
+  /** Whether this adapter honors inline-only image delivery in one transport attempt. */
+  readonly supportsInlineImagesOnly?: boolean
+
   /**
    * Describe one provider route owned by this adapter.
    * @param provider - a route passed to `registerAdapter()` for this instance.
@@ -352,6 +361,7 @@ export interface DirectoryRegistrationHandle {
  * API, interceptable via the `llm/stream` waterfall.
  */
 export class LlmRuntime extends TypertRemoteService {
+  private readonly inlineImageRequests = new WeakSet<GenerateOptions>()
   private adapters = new Map<string, AdapterRegistration>()
   private directory = new Map<string, LlmConfigurableProvider>()
   private discoveries = new Map<
@@ -361,6 +371,23 @@ export class LlmRuntime extends TypertRemoteService {
 
   constructor(ctx: Context) {
     super(ctx, 'llm')
+  }
+
+  /**
+   * Check the inline-only transport guarantee on a registered provider.
+   * @param provider - exact registered provider route.
+   * @returns whether the current adapter supports one inline image attempt without provider files.
+   */
+  supportsInlineImagesOnly(provider: string): boolean {
+    return this.adapters.get(provider)?.adapter.supportsInlineImagesOnly === true
+  }
+
+  /**
+   * Require inline-only transport for this exact immutable request before calling the stream continuation.
+   * @param request - request supplied to the `llm/stream` listener.
+   */
+  requireInlineImagesOnly(request: GenerateOptions): void {
+    this.inlineImageRequests.add(request)
   }
 
   /** Notify topology observers without letting one broken listener veto the commit. */
@@ -626,6 +653,10 @@ export class LlmRuntime extends TypertRemoteService {
         ...model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow },
         ...model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens },
         ...model.inputModalities === undefined ? {} : { inputModalities: [...model.inputModalities] },
+        ...model.modalities === undefined ? {} : { modalities: {
+          ...model.modalities.input === undefined ? {} : { input: [...model.modalities.input] },
+          ...model.modalities.output === undefined ? {} : { output: [...model.modalities.output] },
+        } },
       })
     }
     return models
@@ -1020,12 +1051,13 @@ export class LlmRuntime extends TypertRemoteService {
   }
 
   /** Remove replay state whose historical route is owned by another adapter. */
-  private forAdapter(options: GenerateOptions, adapter: LlmAdapter): GenerateOptions {
+  private forAdapter(options: GenerateOptions, adapter: LlmAdapter, strippedProviders: Set<string>): GenerateOptions {
     const messages: RequestMessage[] = options.messages.map((message) => {
       if (message.role !== 'assistant') return message
       const source = message.source
       if (source.replayState === undefined) return message
       if (this.adapters.get(source.provider)?.adapter === adapter) return message
+      strippedProviders.add(source.provider)
       return freezeMessage({
         ...message,
         source: { kind: 'model', provider: source.provider, model: source.model },
@@ -1069,6 +1101,10 @@ export class LlmRuntime extends TypertRemoteService {
     try {
       const registration = prepared?.registration ?? this.registration(options.provider)
       const adapter = registration.adapter
+      const inlineImagesOnly = options.inlineImagesOnly === true || this.inlineImageRequests.has(options)
+      if (inlineImagesOnly && !adapter.supportsInlineImagesOnly) {
+        throw new LlmError('This provider cannot send an image inline in a single transport attempt.', 'UNSUPPORTED_CONTENT')
+      }
       let modelInfo: LlmResolvedModelInfo
       let resolvedConfig: LlmCallConfig
       let dispatch: (options: GenerateOptions) => AsyncIterable<StreamChunk>
@@ -1088,6 +1124,9 @@ export class LlmRuntime extends TypertRemoteService {
           'INVALID_PREPARED_CALL',
         )
       }
+      if (inlineImagesOnly && modelInfo.inputModalities?.includes('image') !== true) {
+        throw new LlmError('The selected model does not declare image input.', 'UNSUPPORTED_CONTENT')
+      }
       const resolvedOptions = callConfigEquals(options, resolvedConfig)
         ? options
         : Object.isFrozen(options)
@@ -1095,12 +1134,16 @@ export class LlmRuntime extends TypertRemoteService {
           : { ...options, ...resolvedConfig }
       // Files are never dispatched natively: every route receives handle text.
       let projectedMessages: readonly RequestMessage[] = resolvedOptions.messages
+      const filePaths: (string | null)[] = []
       if (projectedMessages.some(message => contentHasFile(message.content))) {
-        projectedMessages = projectFilesToText(projectedMessages, ref => this.fileReadPath(ref))
+        projectedMessages = projectFilesToText(projectedMessages, ref => {
+          const path = this.fileReadPath(ref)
+          filePaths.push(path ?? null)
+          return path
+        })
       }
-      if (modelInfo.inputModalities !== undefined
-        && !modelInfo.inputModalities.includes('image')
-        && projectedMessages.some(message => contentHasImage(message.content))) {
+      const imagesAsText = modelInfo.inputModalities !== undefined && !modelInfo.inputModalities.includes('image')
+      if (imagesAsText && projectedMessages.some(message => contentHasImage(message.content))) {
         projectedMessages = projectImagesForTextModel(projectedMessages)
       }
       // Tool changes are logged on every route; the route's declared mode selects what it receives.
@@ -1115,7 +1158,15 @@ export class LlmRuntime extends TypertRemoteService {
         }
         if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions)
       }
-      const stream = dispatch(this.forAdapter(projectedOptions, adapter))
+      const strippedProviders = new Set<string>()
+      const adapterOptions = this.forAdapter(projectedOptions, adapter, strippedProviders)
+      const dispatched = inlineImagesOnly ? Object.freeze({ ...adapterOptions, inlineImagesOnly: true as const }) : adapterOptions
+      const stream = dispatch(dispatched)
+      void this.ctx.parallel('llm/adapter-input', options, {
+        ...modelInfo.toolUpdate === undefined ? {} : { toolUpdate: modelInfo.toolUpdate },
+        imagesAsText, filePaths, strippedReplayProviders: [...strippedProviders],
+        ...inlineImagesOnly ? { inlineImagesOnly: true } : {},
+      }, dispatched).catch((error: unknown) => this.ctx.logger.warn(error))
       iterator = stream[Symbol.asyncIterator]()
     } catch (error: unknown) {
       yield adapterFailureChunk(error, options.signal)

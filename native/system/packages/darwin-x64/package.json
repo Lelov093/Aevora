@@ -14,10 +14,10 @@
     "x64"
   ],
   "files": [
+    "README.md",
     "bin/",
     "prebuilds.json"
   ],
-  "scripts": {},
   "engines": {
     "node": ">=20"
   },

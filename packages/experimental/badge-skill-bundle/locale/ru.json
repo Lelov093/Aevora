@@ -2,6 +2,6 @@
   "meta": {
     "title": "DSH значок навыка",
     "description": "Позвольте агентам добавлять значок «Powered by dsh» к документам, запросам на включение и другим результатам.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

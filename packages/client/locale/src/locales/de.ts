@@ -38,6 +38,8 @@ export const de = {
   'aevora.pending': "Noch nicht angebunden",
   'aevora.account.title': "Aevora-Konto",
   'aevora.account.pending': "Aevora-Konten sind noch nicht angebunden. Lokale Funktionen benötigen keine Anmeldung. Modellanbieter werden separat in den Einstellungen konfiguriert.",
+  'aevora.companion.show': 'Begleiter anzeigen',
+  'aevora.companion.unavailable': 'Der Begleiter konnte nicht angezeigt werden. Versuche es erneut.',
   'aevora.feedback.title': "Feedback",
   'aevora.feedback.pending': "Der Aevora-Feedbackkanal ist noch nicht angebunden.",
   'aevora.rating.title': "Antwort bewerten",

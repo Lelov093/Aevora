@@ -252,13 +252,14 @@ export class LiveRecognition {
     const mode = this.mode, limits = this.limits
     const operation = (async () => {
       let parked = false, committed = false
-      this.holding = true
       this.publish({ phase: 'checking' })
       try {
         const checkpoint = await this.capture.checkpointAt('park', limits.consumerTimeoutMs)
         parked = true
         if (this.endingRequested() || !await this.modeResult(mode.review(checkpoint))) return
         if (this.endingRequested()) return
+        // Recognition credits must keep flowing until the review selects a cutoff.
+        this.holding = true
         const cutoff = await this.capture.checkpointAt('checkpoint', limits.consumerTimeoutMs)
         if (this.endingRequested() || !await this.modeResult(mode.seal(cutoff, false))) return
         if (this.endingRequested()) return

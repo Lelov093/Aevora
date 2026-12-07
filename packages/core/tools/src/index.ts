@@ -63,6 +63,7 @@ interface ToolView {
 class ToolLayer implements ScopeLayer {
   readonly tools: NamedEntries<ToolRegistration>
   readonly restrictions = new AnonymousEntries<CompiledToolRestriction>()
+  readonly stepFilters = new AnonymousEntries<(name: string) => boolean>()
 
   constructor(scope: ScopeKey | undefined) {
     this.tools = new NamedEntries(name => new Error(scope === undefined
@@ -72,7 +73,7 @@ class ToolLayer implements ScopeLayer {
 
   /** Whether every contribution table in this aggregate layer is empty. */
   isEmpty(): boolean {
-    return this.tools.isEmpty() && this.restrictions.isEmpty()
+    return this.tools.isEmpty() && this.restrictions.isEmpty() && this.stepFilters.isEmpty()
   }
 
   /** Whether every compiled restriction in this layer admits a global tool name. */
@@ -189,6 +190,16 @@ export class ToolsService extends Service {
   }
 
   /**
+   * Narrow the tools admitted to each new step of the calling agent, including its scoped registrations.
+   * @param accepts - Synchronous name predicate. All filters installed for this agent must accept the tool.
+   * @returns Disposer that lifts the filter for subsequent steps.
+   */
+  restrictStep(accepts: (name: string) => boolean): () => void {
+    if (scopeOf(this.ctx) === undefined) throw new Error('tools.restrictStep() requires an agent scope')
+    return this.layers.effect(this.ctx, layer => layer.stepFilters.append(accepts), { label: 'tools.restrictStep()' })
+  }
+
+  /**
    * Resolve visible tools and pre-restriction names. Restrictions across the
    * scope chain intersect over inherited global and ancestor tools; the viewing
    * scope's own registrations remain exempt. Nearer registrations shadow
@@ -265,11 +276,13 @@ export class ToolsService extends Service {
     const { agent, signal } = context
     signal.throwIfAborted()
     const view = this.view(agent)
+    const filters = Array.from(this.layers.peek(agent)?.stepFilters.values() ?? [])
     const admitted = new Map<string, ToolDefinition>()
     for (const [name, definition] of view.visible) {
       const registration = view.registrations.get(name)
       let enabled: boolean
       try {
+        if (!filters.every(accepts => accepts(name))) continue
         enabled = registration?.when === undefined || await registration.when(context)
       } catch (cause: unknown) {
         signal.throwIfAborted()

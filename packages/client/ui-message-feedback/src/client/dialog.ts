@@ -9,13 +9,13 @@
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { MessageId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { FeedbackCategory, FeedbackRecord } from '@deepseek-ai/dsh-command-feedback/types'
-import type { MessageFeedbackRating } from '@deepseek-ai/dsh-message-feedback/types'
+import type { MessageFeedbackRating, MessageFeedbackVersion } from '@deepseek-ai/dsh-message-feedback/types'
 import type { MessageFeedbackActionResult } from './controller.ts'
 
 /** What one open dialog submits to. */
 export type FeedbackDialogTarget =
   | { readonly kind: 'session' }
-  | { readonly kind: 'message'; readonly messageId: MessageId; readonly rating: MessageFeedbackRating }
+  | { readonly kind: 'message'; readonly messageId: MessageId; readonly rating: MessageFeedbackRating; readonly version?: MessageFeedbackVersion }
 
 /** Dialog and toast state the overlay view renders from. */
 export interface FeedbackDialogState {
@@ -56,12 +56,13 @@ export class FeedbackDialogController {
   constructor(private readonly submit: FeedbackSubmit) {}
 
   /**
-   * Open the dialog with an empty draft, replacing any open draft.
+   * Open the dialog with the current explanation, replacing any open draft.
    * @param target - what the submission records against.
+   * @param entry - current saved explanation, if present.
    */
-  open(target: FeedbackDialogTarget): void {
+  open(target: FeedbackDialogTarget, entry: FeedbackRecord = {}): void {
     this.generation += 1
-    this.state.set({ ...CLOSED, target, toast: this.state.getSnapshot().toast })
+    this.state.set({ ...CLOSED, target, text: entry.text ?? '', category: entry.category ?? null, toast: this.state.getSnapshot().toast })
   }
 
   /** Close the dialog and discard the draft; a toast on screen stays. */

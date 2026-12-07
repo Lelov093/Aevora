@@ -53,6 +53,9 @@ const MODALITY_GATE: Record<PiAiModality, true> = {
 /** Every request modality a profile may declare. */
 export const MODALITIES = Object.keys(MODALITY_GATE) as readonly PiAiModality[]
 
+/** Stable modality names accepted from provider listings and settings. */
+export const MODEL_MODALITY_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
+
 /**
  * One entry's modality list, or `undefined` when it states no answer. Absent
  * and empty mean the same thing — `[]` describes a model that accepts nothing
@@ -627,6 +630,10 @@ export interface PiAiModelProfile {
    * mid-turn.
    */
   input?: PiAiModality[]
+  /** Provider-advertised or user-confirmed input and output modalities. */
+  supportedModalities?: { input?: string[]; output?: string[] }
+  /** The user's selections. An absent input selection preserves the legacy input configuration. */
+  enabledModalities?: { input?: string[]; output?: string[] }
   /**
    * Selectable reasoning efforts. Absent inherits the installed catalog
    * entry's capability (a hand-declared model has none and does not reason);
@@ -939,6 +946,13 @@ export function resolveRouteModels(
     // Only a value the profile named is a deployment choice; the catalog's is
     // the model's capability and stays out of request defaults.
     if (entry.maxTokens !== undefined) configuredMaxTokens.set(entry.id, entry.maxTokens)
+    const inheritedInput = declaredInput(entry.input) ?? base?.input ?? [...request.defaultInput]
+    const enabled = entry.enabledModalities?.input
+    const advertised = entry.supportedModalities?.input
+    const supported = advertised?.length ? advertised : inheritedInput
+    const input = enabled?.length
+      ? MODALITIES.filter(modality => enabled.includes(modality) && (modality === 'text' || supported.includes(modality)))
+      : inheritedInput
     return {
       // The installed entry lays the floor, and the fields below override it.
       // Enumerating instead would silently drop every `Model` field this
@@ -951,7 +965,7 @@ export function resolveRouteModels(
       api,
       provider,
       baseUrl,
-      input: declaredInput(entry.input) ?? base?.input ?? [...request.defaultInput],
+      input: input.length > 0 ? input : ['text'],
       cost: base?.cost ?? NO_COST,
       contextWindow,
       maxTokens,

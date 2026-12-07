@@ -2,6 +2,6 @@
   "meta": {
     "title": "思考内容の機械翻訳",
     "description": "展開した思考内容を機械翻訳します。原文は選択したサービスに送信されます。",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

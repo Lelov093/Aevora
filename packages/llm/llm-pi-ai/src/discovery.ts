@@ -25,7 +25,7 @@
 import { INVALID_CREDENTIAL_CODE, LlmError, normalizeApiKey } from '@deepseek-ai/dsh-llm'
 import type { LlmDiscoveredModel, LlmModelDiscoveryOperation } from '@deepseek-ai/dsh-llm'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
-import { catalogModels } from './catalog.ts'
+import { catalogModels, MODALITIES, MODEL_MODALITY_NAME } from './catalog.ts'
 
 /**
  * Protocols whose model listing this module can read. OpenAI protocols use
@@ -69,7 +69,16 @@ interface ListingTopProvider {
 }
 
 /** One entry of a supported `GET /models` reply. */
-interface ListingEntry {
+interface ListingModalities {
+  input_modalities?: unknown
+  output_modalities?: unknown
+  input?: unknown
+  output?: unknown
+}
+
+interface ListingEntry extends ListingModalities {
+  modalities?: ListingModalities | null
+  architecture?: ListingModalities | null
   id?: unknown
   /** Common gateway extensions; absent from the official listings. */
   name?: unknown
@@ -101,6 +110,19 @@ function label(...candidates: readonly unknown[]): string | undefined {
     if (typeof candidate === 'string' && candidate.length > 0) return candidate
   }
   return undefined
+}
+
+function listedModalities(...fields: readonly unknown[]): string[] | undefined {
+  for (const field of fields) {
+    if (!Array.isArray(field)) continue
+    const names = new Set<string>()
+    for (const item of field) {
+      if (typeof item !== 'string') continue
+      const name = item.trim().toLowerCase()
+      if (MODEL_MODALITY_NAME.test(name)) names.add(name)
+    }
+    if (names.size > 0) return [...names]
+  }
 }
 
 /**
@@ -219,11 +241,24 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
       entry?.limit?.output,
       entry?.top_provider?.max_completion_tokens,
     )
+    const inputModalities = listedModalities(
+      entry?.modalities?.input_modalities, entry?.architecture?.input_modalities, entry?.modalities?.input, entry?.input_modalities,
+    )
+    const outputModalities = listedModalities(
+      entry?.modalities?.output_modalities, entry?.architecture?.output_modalities, entry?.modalities?.output, entry?.output_modalities,
+    )
     models.push({
       id,
       name,
       ...contextWindow === undefined ? {} : { contextWindow },
       ...maxTokens === undefined ? {} : { maxTokens },
+      ...inputModalities === undefined ? {} : {
+        inputModalities: MODALITIES.filter(name => inputModalities.includes(name)),
+      },
+      ...inputModalities === undefined && outputModalities === undefined ? {} : { modalities: {
+        ...inputModalities === undefined ? {} : { input: inputModalities },
+        ...outputModalities === undefined ? {} : { output: outputModalities },
+      } },
     })
   }
   return models
@@ -270,9 +305,9 @@ export async function discoverModels(
   request: LlmModelDiscoveryOperation,
   storedProfile?: () => StoredModelDiscoveryProfile | undefined,
 ): Promise<readonly LlmDiscoveredModel[]> {
-  // A catalog route already has its answer, and a better one: the installed
-  // entries carry context windows and output caps no listing endpoint reports.
-  if (request.provider !== undefined) {
+  const api = request.api ?? 'openai-completions'
+  const askEndpoint = request.preferEndpoint === true && !!request.baseURL && LISTABLE_PROTOCOLS.has(api)
+  if (request.provider !== undefined && !askEndpoint) {
     const installed = catalogModels(request.provider)
     if (installed.size > 0) {
       return [...installed.values()].map(model => ({
@@ -281,6 +316,7 @@ export async function discoverModels(
         contextWindow: model.contextWindow,
         maxTokens: model.maxTokens,
         inputModalities: [...model.input],
+        modalities: { input: [...model.input], output: ['text'] },
       }))
     }
   }
@@ -297,7 +333,6 @@ export async function discoverModels(
   // the action from the case it exists for. The cost is a misdirected message
   // when the endpoint speaks something else (an Anthropic gateway answers 401,
   // which reads as a credential problem), and hand-entry remains the way out.
-  const api = request.api ?? 'openai-completions'
   if (!LISTABLE_PROTOCOLS.has(api)) {
     throw new LlmError(
       `pi-ai protocol "${api}" has no model listing this build can read; enter this provider's models by hand`,
@@ -327,6 +362,7 @@ export async function discoverModels(
     response = await fetch(url, {
       method: 'GET',
       headers,
+      ...askEndpoint ? { redirect: 'error' as const } : {},
       ...request.signal === undefined ? {} : { signal: request.signal },
     })
   } catch (error: unknown) {

@@ -372,6 +372,33 @@ declare module '@deepseek-ai/dsh-session/types' {
   }
 }
 
+/** Identity of one due Host callback, stable across reopens and repeat delivery. */
+export interface HostScheduleWake {
+  readonly scheduleId: ScheduleId
+  readonly sessionId: SessionId
+  /** Original target, retained as part of the occurrence identity through deferrals. */
+  readonly scheduledAt: string
+  /** Opaque lookup key assigned by the receiving plugin. */
+  readonly reference: string
+}
+
+/** State of a callback identified by its original occurrence and receiver. */
+export type HostScheduleWakeState = 'armed' | 'suspended' | 'ended' | 'missing' | 'unavailable'
+
+/** Keep the same Host occurrence pending at a later absolute target. */
+export interface HostScheduleDeferral {
+  readonly kind: 'deferred'
+  /** Canonical UTC time of the next delivery attempt. */
+  readonly nextAllowedAt: string
+}
+
+/**
+ * Receiver of a one-shot Host occurrence.
+ * @param wake - Stable identity of the due Host occurrence.
+ * @returns A deferral to keep the occurrence pending, or void to end it. Rejection leaves the task pending.
+ */
+export type HostScheduleWakeHandler = (wake: HostScheduleWake) => Promise<HostScheduleDeferral | void>
+
 /** Reminder creation selector, shared by the model consumer and Host service. */
 export interface ScheduleCreateRequest {
   /** Non-empty reminder text. */

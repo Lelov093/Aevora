@@ -76,6 +76,8 @@ interface TurnState {
    * captures only; `'failed'` means the repository exists but its snapshot failed, so the turn records nothing.
    */
   baseline: Baseline | null | 'failed'
+  /** Release a pending baseline when the turn closes without a tool result. */
+  readonly baselineAbort: AbortController
   /** Content of each file-tool-mutated path before the turn's first mutation of it, by canonical absolute path. */
   readonly captures: Map<string, Capture>
   lastToolResultSeq: number
@@ -86,7 +88,8 @@ interface TurnState {
 }
 
 function freshState(turn: number): TurnState {
-  return { turn, baseline: null, captures: new Map(), lastToolResultSeq: -1, attemptedAfterSeq: -1, recordedAfterSeq: -1 }
+  return { turn, baseline: null, baselineAbort: new AbortController(), captures: new Map(),
+    lastToolResultSeq: -1, attemptedAfterSeq: -1, recordedAfterSeq: -1 }
 }
 
 /** A listed file with the sources of its two sides. */
@@ -133,7 +136,9 @@ export class TurnRecorder {
   start(turn: number): void {
     const state = freshState(turn)
     this.state = state
-    void this.enqueue(async (signal) => {
+    void this.enqueue(async (lifetime) => {
+      const signal = AbortSignal.any([lifetime, state.baselineAbort.signal])
+      if (signal.aborted) return
       try {
         this.paths ??= { cwd: await realpath(this.cwd), home: await canonicalPath(homedir()), temporaryRoots: await temporaryRoots() }
         const repository = await this.locate(this.paths.cwd, signal)
@@ -141,6 +146,7 @@ export class TurnRecorder {
         const tree = await snapshotTree(repository.git, repository.workspace, signal)
         state.baseline = { ...repository, tree }
       } catch (error: unknown) {
+        if (state.baselineAbort.signal.aborted) return
         // A repository whose snapshot failed must not be summarized as if it had none.
         state.baseline = 'failed'
         throw error
@@ -182,7 +188,7 @@ export class TurnRecorder {
    */
   stopping(turn: number): Promise<void> {
     const state = this.state
-    if (turn !== state.turn) return Promise.resolve()
+    if (turn !== state.turn || state.lastToolResultSeq < 0) return Promise.resolve()
     return this.enqueue(signal => this.record(state, signal))
   }
 
@@ -192,7 +198,9 @@ export class TurnRecorder {
    */
   end(turn: number): void {
     const state = this.state
-    if (turn !== state.turn || state.attemptedAfterSeq >= state.lastToolResultSeq) return
+    if (turn !== state.turn) return
+    if (state.lastToolResultSeq < 0) { state.baselineAbort.abort(); return }
+    if (state.attemptedAfterSeq >= state.lastToolResultSeq) return
     void this.enqueue(signal => this.record(state, signal))
   }
 

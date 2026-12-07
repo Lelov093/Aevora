@@ -1,7 +1,7 @@
 /** Logged semantic inference and bounded Session projections for explicitly enabled parallel voice. */
 import { z } from 'zod'
 import { brandString, brandNumber } from '@deepseek-ai/dsh-brand'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, markAuxiliaryRequest } from '@deepseek-ai/dsh-llm'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
@@ -183,7 +183,7 @@ export class VoiceConversation {
       throw new RemoteError('voice-turns/conversation-unavailable', 'Previous judgement outcome is unknown', { reason: 'changed' })
     }
     if (input.endSample <= input.startSample || !input.text.trim() || state.requestId !== input.requestId
-      || state.playback?.batchId !== input.batchId || state.playback.outcome !== null) {
+      || state.playback?.requestId !== input.requestId || state.playback.batchId !== input.batchId) {
       throw new RemoteError('voice-turns/conversation-unavailable', 'Interruption target changed', { reason: 'changed' })
     }
     const observed = this.speech.get(agent)
@@ -195,7 +195,8 @@ export class VoiceConversation {
     const route = agent.model.current()
     if (!route) throw new RemoteError('voice-turns/conversation-unavailable', 'No voice judgement model is selected', { reason: 'failed' })
     const controller = new AbortController(), lifetime = AbortSignal.any([signal, controller.signal])
-    const timer = setTimeout(() => { controller.abort(new Error('Voice judgement timed out')) }, this.config.semanticTimeoutMs)
+    const timeout = new Error('Voice judgement timed out')
+    const timer = setTimeout(() => { controller.abort(timeout) }, this.config.semanticTimeoutMs)
     this.active.set(sessionId, controller)
     const done = Promise.withResolvers<void>(); this.operations.add(done.promise)
     let response = '', failure: 'cancelled' | 'model' | 'protocol' | 'limit' | null = null
@@ -203,11 +204,12 @@ export class VoiceConversation {
     const started = performance.now()
     let logged = false
     try {
-      agent.session.append('voice/interruption-request', { input, ...route, system: INTERRUPTION_POLICY, context, reporter })
+      const { seq } = agent.session.append('voice/interruption-request', { input, ...route, system: INTERRUPTION_POLICY, context, reporter })
       logged = true
       let finished = false
-      for await (const frame of this.ctx.llm.stream({ ...route, system: INTERRUPTION_POLICY,
-        messages: [{ role: 'user', content: [{ type: 'text', text: context }] }], signal: lifetime })) {
+      for await (const frame of this.ctx.llm.stream(markAuxiliaryRequest({ ...route, system: INTERRUPTION_POLICY,
+        messages: [{ role: 'user', content: [{ type: 'text', text: context }] }], signal: lifetime },
+        { sessionId: agent.session.id, purpose: 'voice-interruption', eventSeq: seq }))) {
         lifetime.throwIfAborted()
         if (frame.type === 'text-delta') {
           if (Buffer.byteLength(response) + Buffer.byteLength(frame.text) > this.config.maxJudgementBytes) { failure = 'limit'; throw new Error('Voice judgement output exceeded its limit') }
@@ -216,6 +218,7 @@ export class VoiceConversation {
         if (frame.type === 'usage') result = { ...result, usage: { ...frame.usage } }
         if (frame.type === 'finish') { if (frame.reason.kind !== 'stop') throw new Error('Voice judgement did not finish normally'); finished = true }
       }
+      lifetime.throwIfAborted()
       if (!finished) throw new Error('Voice judgement ended without a finish')
       failure = 'protocol'
       const verdict = z.object({ verdict: z.enum(['interrupt', 'backchannel', 'uncertain']) }).strict().parse(JSON.parse(response))
@@ -223,6 +226,7 @@ export class VoiceConversation {
       return result
     } catch (_error) {
       failure ??= lifetime.aborted ? 'cancelled' : 'model'
+      if (lifetime.reason === timeout) throw new RemoteError('voice-turns/conversation-unavailable', timeout.message, { reason: 'timeout' })
       throw new RemoteError('voice-turns/conversation-unavailable', 'Voice judgement failed; keep the transcript for manual handling',
         { reason: failure === 'limit' ? 'limit' : 'failed' })
     } finally {

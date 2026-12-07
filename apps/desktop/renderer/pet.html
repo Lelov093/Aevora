@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+    <title>Aevora</title>
+    <link rel="stylesheet" href="pet.css">
+    <script src="pet.js" defer></script>
+  </head>
+  <body>
+    <main id="pet">
+      <button id="reply" type="button" hidden>
+        <span class="reply-line">
+          <span id="reply-mark" aria-hidden="true"></span>
+          <strong id="reply-title"></strong>
+          <span id="reply-phase"></span>
+        </span>
+        <span id="reply-text" hidden></span>
+      </button>
+      <span id="reply-announcement" class="visually-hidden" role="status"></span>
+      <button id="avatar" type="button" aria-controls="actions composer voice-preparing voice-ready reply" aria-expanded="false" disabled>
+        <img src="assets/welcome-brand.svg" width="38" height="38" alt="" draggable="false">
+      </button>
+      <div id="actions" class="dock capsule" role="group" hidden>
+        <button id="write" type="button" disabled><span class="write-icon" aria-hidden="true"></span></button>
+        <button id="voice" type="button"><span class="voice-icon" aria-hidden="true"><i></i><i></i><i></i></span></button>
+        <button id="return" type="button">
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9.5 4.5h-4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-4M11 3.5h5.5V9m0-5.5L9 11"/>
+          </svg>
+        </button>
+        <button id="collapse" type="button"><span class="collapse-icon" aria-hidden="true"></span></button>
+        <button id="close" type="button"><span class="close-icon" aria-hidden="true"></span></button>
+      </div>
+      <form id="composer" class="dock" hidden>
+        <button id="options" type="button" aria-controls="details">+</button>
+        <input id="text" type="text" maxlength="32000" autocomplete="off">
+        <button id="send" type="submit" disabled>↑</button>
+      </form>
+      <div id="voice-preparing" class="dock capsule" role="group" hidden>
+        <button id="prepare-write" type="button"><span class="write-icon" aria-hidden="true"></span></button>
+        <button id="confirm-voice" type="button" aria-describedby="status" hidden></button>
+        <button id="cancel-voice" type="button"><span id="preparing-dot" class="preparing-dot" aria-hidden="true"></span><span id="cancel-consent" class="close-icon" aria-hidden="true" hidden></span></button>
+        <button id="collapse-preparing" type="button"><span class="collapse-icon" aria-hidden="true"></span></button>
+      </div>
+      <div id="voice-ready" class="dock capsule" role="group" hidden>
+        <button id="voice-write" type="button"><span class="write-icon" aria-hidden="true"></span></button>
+        <button id="mic" type="button" aria-pressed="false"><span class="mic-icon" aria-hidden="true"></span></button>
+        <button id="end-voice" type="button"><span class="voice-orb" aria-hidden="true"></span></button>
+        <button id="speaker" type="button" aria-pressed="false"><span class="speaker-icon" aria-hidden="true"></span></button>
+        <button id="collapse-voice" type="button"><span class="collapse-icon" aria-hidden="true"></span></button>
+        <span id="voice-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <section id="details" hidden aria-labelledby="choices-label">
+        <header><span id="choices-label"></span><button id="back" type="button">←</button></header>
+        <p id="persona" hidden></p>
+        <label><span id="workspace-label"></span><select id="workspace"></select></label>
+        <label><span id="session-label"></span><select id="session"></select></label>
+        <p id="destination"></p>
+        <div class="detail-actions"><button id="bind" type="button"></button><button id="new" type="button"></button></div>
+        <details id="recent"><summary id="recent-label"></summary><p id="message"></p><small id="message-id"></small></details>
+        <button id="open-session" type="button"></button>
+        <button id="observe-session" type="button" hidden></button>
+        <div id="voice-detail-actions" class="detail-actions" hidden>
+          <button id="quiet-voice" type="button"></button>
+          <button id="collapse-details" type="button"></button>
+          <button id="close-details" type="button"></button>
+        </div>
+      </section>
+      <p id="status" role="status" hidden></p>
+    </main>
+  </body>
+</html>

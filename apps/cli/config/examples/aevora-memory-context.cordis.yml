@@ -1,0 +1,20 @@
+# Explicit Aevora profile overlay for confirmed Memory, Context Activation,
+# Context Manifest attachment, and the read-only Conscious Ocean surface.
+# The default Web and Desktop profiles do not include these rows.
+# Client faces are derived from the installed Host package metadata.
+
+- insert:
+    - id: aevora-memory
+      name: '@deepseek-ai/dsh-experimental-memory'
+
+    - id: aevora-conscious-ocean
+      name: '@deepseek-ai/dsh-experimental-conscious-ocean'
+
+    - id: aevora-conscious-ocean-trace-producer
+      name: '@deepseek-ai/dsh-experimental-conscious-ocean/trace-producer'
+      config:
+        budgetTokens: 1800
+        minimumRecallability: 0.1
+        policyVersion: memory-v1
+        compilerVersion: context-manifest-v1
+        attachPreparedManifest: true

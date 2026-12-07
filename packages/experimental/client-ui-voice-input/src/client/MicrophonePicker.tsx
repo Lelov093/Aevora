@@ -1,5 +1,6 @@
-/** Device selection owns microphone previews while its page is active. */
+/** Device selection owns the explicitly started microphone preview. */
 import { useEffect, useRef, useState } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { VoiceInputInjected } from './VoiceInput.tsx'
 import { RecordingError, type Recording } from './audio.ts'
@@ -38,6 +39,7 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
   const [devices, setDevices] = useState<DeviceChoice[]>([
     { id: selected.id, label: selected.id === '' ? '' : selected.label },
   ])
+  const [testing, setTesting] = useState(false)
   const [preview, setPreview] = useState<Recording>(), [error, setError] = useState<{ failure: unknown }>()
   useEffect(() => {
     const media = (navigator as Partial<Navigator>).mediaDevices
@@ -47,7 +49,7 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
       if (capture) void capture.dispose().catch(() => undefined)
       capture = undefined
     }
-    setPreview(undefined); setError(undefined)
+    setPreview(undefined)
     const fail = (failure: unknown): void => {
       if (lifetime.signal.aborted) return
       setError({ failure })
@@ -68,6 +70,7 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
       } catch (failure) {
         if (capture !== recording || lifetime.signal.aborted) return
         release(); setPreview(undefined); fail(failure)
+        setTesting(false)
       }
     }
     const refresh = async (): Promise<void> => {
@@ -100,12 +103,12 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
           return next
         })
         if (missing) { release(); setPreview(undefined); setError(undefined) }
-        else if (!document.hidden && !capture) void acquire()
+        else if (testing && !document.hidden && !capture) void acquire()
       } catch (failure) { if (request === enumeration) fail(failure) }
     }
     const changed = (): void => { void refresh() }
     const hidden = (): void => {
-      if (document.hidden) { release(); setPreview(undefined) }
+      if (document.hidden) { release(); setPreview(undefined); setTesting(false) }
       else changed()
     }
     media?.addEventListener('devicechange', changed, { signal: lifetime.signal })
@@ -115,7 +118,7 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
       lifetime.abort()
       release()
     }
-  }, [selected.id, createRecording])
+  }, [selected.id, createRecording, testing])
   const choices = devices.filter(device => !device.unavailable || device.id === selected.id || device.id === '')
   const missing = choices.find(device => device.id === selected.id)?.unavailable
   const deviceName = (device: MicrophoneDevice, index: number): string => {
@@ -129,6 +132,7 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
       <select id="voice-input-device" value={selected.id} className={preview ? css.deviceSelectMeter : undefined}
         onChange={(event) => {
           const device = choices.find(item => item.id === event.target.value) as DeviceChoice
+          setError(undefined)
           selectMicrophone({ id: device.id, label: device.id === '' ? '' : device.label })
         }}>
         {choices.map((device, index) => <option key={device.id} value={device.id} disabled={device.unavailable}>
@@ -137,6 +141,13 @@ export function MicrophonePicker({ useMicrophoneDevice, selectMicrophone, create
       </select>
       {preview && !missing && <span className={css.deviceMeter}><InputLevel recording={preview} label={t('inputLevel')} /></span>}
     </span>
+    <Button type="button" size="sm" variant="outline" className={css.deviceAction} disabled={!testing && missing}
+      onClick={() => {
+        setError(undefined)
+        setTesting(!testing)
+      }}>
+      {t(testing ? 'stopMicrophoneTest' : 'testMicrophone')}
+    </Button>
     {error && <span className={css.deviceError} role="alert">{failureText(error.failure, t)}</span>}
   </div>
 }

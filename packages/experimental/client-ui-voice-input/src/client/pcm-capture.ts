@@ -12,6 +12,7 @@ export class PcmCapture {
   private readonly lifetime = new AbortController()
   private media: MediaStream | undefined
   private context: AudioContext | undefined
+  private acquiring: Promise<MediaStream> | undefined
   private node: AudioWorkletNode | undefined
   private source: MediaStreamAudioSourceNode | undefined
   private disposal: Promise<void> | undefined
@@ -31,16 +32,21 @@ export class PcmCapture {
    */
   async prepare(sampleRate: number): Promise<void> {
     this.lifetime.signal.throwIfAborted()
-    if (this.context) { await this.context.resume(); return }
-    if (typeof AudioContext === 'undefined') throw new RecordingError('unavailable')
-    try { this.context = new AudioContext({ sampleRate }) }
-    catch (error) {
-      if (error instanceof DOMException && error.name === 'NotSupportedError') throw new RecordingError('unavailable')
-      throw error
+    if (this.context === undefined) {
+      if (typeof AudioContext === 'undefined') throw new RecordingError('unavailable')
+      try { this.context = new AudioContext({ sampleRate }) }
+      catch (error) {
+        if (error instanceof DOMException && error.name === 'NotSupportedError') throw new RecordingError('unavailable')
+        throw error
+      }
+      if (this.context.sampleRate !== sampleRate) { await this.dispose(); throw new RecordingError('unavailable') }
     }
-    if (this.context.sampleRate !== sampleRate) { await this.dispose(); throw new RecordingError('unavailable') }
-    await this.context.resume()
-    this.lifetime.signal.throwIfAborted()
+    const signal = this.lifetime.signal
+    const cancelled = Promise.withResolvers<void>()
+    const cancel = (): void => { cancelled.resolve() }
+    signal.addEventListener('abort', cancel, { once: true })
+    try { await Promise.race([this.context.resume(), cancelled.promise]); signal.throwIfAborted() }
+    finally { signal.removeEventListener('abort', cancel) }
   }
 
   /** Acquire a microphone after a user gesture and load the authenticated same-origin script.
@@ -68,8 +74,13 @@ export class PcmCapture {
       if (!devices || typeof AudioWorkletNode === 'undefined') throw new RecordingError('unavailable')
       if (this.context === undefined) await this.prepare(sampleRate)
       this.lifetime.signal.throwIfAborted()
-      const media = this.media ?? await devices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true,
-        ...(this.deviceId ? { deviceId: { exact: this.deviceId } } : {}) }, video: false })
+      let media = this.media
+      if (media === undefined) {
+        this.acquiring = devices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true,
+          ...(this.deviceId ? { deviceId: { exact: this.deviceId } } : {}) }, video: false })
+        media = await this.acquiring
+        this.acquiring = undefined
+      }
       if (this.lifetime.signal.aborted) { for (const track of media.getTracks()) track.stop(); throw new RecordingError('cancelled') }
       const acquired = this.media !== media
       this.media = media
@@ -116,12 +127,16 @@ export class PcmCapture {
       this.source = context.createMediaStreamSource(media)
       this.source.connect(node); node.connect(context.destination)
     } catch (error) {
+      this.acquiring = undefined
       await this.dispose()
       if (error instanceof DOMException && error.name === 'NotAllowedError') throw new RecordingError('permission')
       if (error instanceof DOMException && ['NotFoundError', 'OverconstrainedError'].includes(error.name)) throw new RecordingError('deviceMissing')
       throw error
     }
   }
+
+  /** Wait for a permission prompt to settle before assigning this device to another companion operation. */
+  async settleDevice(): Promise<void> { await Promise.allSettled([this.acquiring]) }
 
   /** Release Worklet credit only after the Host writes audio into the provider socket.
    * @param samples - cumulative accepted sample count, not recognition progress.

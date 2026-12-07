@@ -147,5 +147,8 @@
       "platform": "web"
     }
   },
-  "scripts": {}
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  }
 }

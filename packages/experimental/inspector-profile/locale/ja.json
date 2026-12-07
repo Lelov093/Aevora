@@ -2,6 +2,6 @@
   "meta": {
     "title": "開発者ツール",
     "description": "セッションの生データ、グループ化されたチャットメッセージ、NodeJS バックエンドを確認、デバッグします。",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

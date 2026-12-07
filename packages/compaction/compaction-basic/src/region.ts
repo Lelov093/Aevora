@@ -25,7 +25,7 @@ import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
   readonly meter: TokenMeter
-  summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
+  summarize(input: SummarizationInput, agent: Agent, signal: AbortSignal | undefined, startSeq: SessionSeq): Promise<SummaryResult>
   recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal?: AbortSignal): boolean
 }
 
@@ -225,6 +225,7 @@ export async function compactSurfaceRegion(
       prepared,
       agent,
       compactionId,
+      startEvent.seq,
       options.sourceCommandId,
       assertStable,
       signal,
@@ -389,6 +390,7 @@ async function summarizeCompaction(
   prepared: PreparedCompaction,
   agent: Agent,
   compactionId: CompactionResult['compactionId'],
+  startSeq: SessionSeq,
   sourceCommandId: CommandId | undefined,
   assertStable: StabilityCheck,
   signal?: AbortSignal,
@@ -397,7 +399,7 @@ async function summarizeCompaction(
   for (;;) {
     signal?.throwIfAborted()
     try {
-      summaryResult = await dependencies.summarize(prepared.input, agent, signal)
+      summaryResult = await dependencies.summarize(prepared.input, agent, signal, startSeq)
       break
     } catch (error: unknown) {
       if (signal?.aborted === true) throw error

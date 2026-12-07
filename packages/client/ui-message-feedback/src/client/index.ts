@@ -105,9 +105,17 @@ export function apply(ctx: ClientContext): void {
       return {
         hooks: { feedback },
         ensure: () => feedback.ensure(),
+        rate: (messageId, rating) => feedback.rate(messageId, rating),
         current: messageId => feedback.getSnapshot().items.get(messageId),
         retract: (messageId, rating) => feedback.retract(messageId, rating),
-        openDialog: (messageId, rating) => { dialog.open({ kind: 'message', messageId, rating }) },
+        openDialog: (messageId, rating) => {
+          const current = feedback.getSnapshot().items.get(messageId)
+          if (current?.rating !== rating) return
+          dialog.open({ kind: 'message', messageId, rating, version: current.version }, {
+            ...(current.note === undefined ? {} : { text: current.note }),
+            ...(current.category === undefined ? {} : { category: current.category }),
+          })
+        },
       }
     },
   }, MessageFeedbackActions))

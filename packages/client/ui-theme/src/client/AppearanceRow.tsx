@@ -1,6 +1,6 @@
 /**
  * Appearance preference row registered into the General section item slot
- * with independent light, dark, system, Azure Bloom, and Aevora choices.
+ * with independent light, dark, system, Azure Bloom, and Spring Cel choices.
  * Registered by this package — the theme feature owns its own settings
  * surface. Selection follows the persisted preference, never the resolved
  * active theme.

@@ -2,6 +2,6 @@
   "meta": {
     "title": "Ральф петли",
     "description": "Запуск явно запрошенной повторной работы со свежими агентами.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

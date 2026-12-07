@@ -2,6 +2,6 @@
   "meta": {
     "title": "会話に追従するタイトル",
     "description": "ユーザーから新しい指示を受け取ると、セッションのタイトルを更新します。",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

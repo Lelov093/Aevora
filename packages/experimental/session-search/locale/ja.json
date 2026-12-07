@@ -2,6 +2,6 @@
   "meta": {
     "title": "セッション検索",
     "description": "現在のワークスペースの過去のセッションを検索、読み取りするツールをエージェントに提供します。",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

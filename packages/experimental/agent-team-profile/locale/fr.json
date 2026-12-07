@@ -2,6 +2,6 @@
   "meta": {
     "title": "Équipes d'agents",
     "description": "Activez la collaboration en équipe, les outils d’équipe, la liste des membres et le tableau des tâches partagé.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

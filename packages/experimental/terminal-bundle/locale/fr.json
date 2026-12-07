@@ -2,6 +2,6 @@
   "meta": {
     "title": "Terminaux persistants",
     "description": "Maintenez les processus shell en vie lors des appels d’outils.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

@@ -2,6 +2,6 @@
   "meta": {
     "title": "Постоянные терминалы",
     "description": "Поддерживайте активность процессов оболочки во время вызовов инструментов.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

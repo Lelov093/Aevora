@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-experimental-memory/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import { OceanTab } from './OceanTab.tsx'
 import { en, NS, zh } from './locales.ts'
 import { createConsciousOceanClientSceneBridge, createConsciousOceanClientSceneSource } from './scene-source.ts'
@@ -67,7 +67,7 @@ export const CONSCIOUS_OCEAN_TAB_ID = '@deepseek-ai/dsh-experimental-conscious-o
 export const CONSCIOUS_OCEAN_TAB_KIND = 'conscious-ocean'
 
 /** Services required for the optional right-Sidebar registration. */
-export const inject = ['slots', 'locale', 'sidebarRightTabs', 'sessions', 'memorySnapshot']
+export const inject = ['slots', 'locale', 'sidebarRightTabs', 'sessions']
 
 const rendererFactory = createThreeWebGL2RendererFactory()
 
@@ -86,9 +86,11 @@ export function apply(ctx: Context): void {
     subscribe: (): (() => void) => () => {},
   }
   const sessionService = ctx.get('sessions')
-  const sceneSource = sessionService !== undefined && typeof sessionService === 'object' && hasClientSessionSource(sessionService)
-    ? createConsciousOceanClientSceneSource(sessionService, ctx.memorySnapshot)
-    : undefined
+  const sessions = sessionService !== undefined && typeof sessionService === 'object' && hasClientSessionSource(sessionService) ? sessionService : undefined
+  const sceneSource = sessions && createConsciousOceanClientSceneSource(sessions)
+  if (sceneSource) ctx.inject(['memorySnapshot'], child => {
+    child.effect(() => sceneSource.connectMemory(child.memorySnapshot), 'conscious-ocean: live Memory world')
+  })
   const sceneBridge = sceneSource === undefined ? undefined : createConsciousOceanClientSceneBridge(sceneSource)
   const previousBridge = typeof window === 'undefined' ? undefined : window.__AEVORA_CONSCIOUS_OCEAN__
   ctx.effect(() => {
@@ -118,6 +120,7 @@ export function apply(ctx: Context): void {
       return {
         rendererFactory,
         sessionKey: sessionId,
+        loadHistory: () => sessions?.binding(sessionId)?.session.loadThrough(SessionSeq(0)) ?? Promise.resolve(),
         hooks: {
           scene: sceneSource?.forSession(sessionId) ?? emptySceneSource,
           world: sceneSource?.world ?? emptySceneSource,

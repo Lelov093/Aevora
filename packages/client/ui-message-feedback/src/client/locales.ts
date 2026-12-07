@@ -9,7 +9,8 @@ export const zh = {
   'dialog.title': '提交反馈',
   'dialog.categories': '反馈分类',
   'dialog.detail': '反馈详情',
-  'dialog.hint': '填写详情以帮助我们改进体验，提交内容会包括当前对话的日志',
+  'dialog.hint': '可补充原因，说明会随这条回复的评价保存在当前会话。',
+  'dialog.save': '保存说明',
   'category.task-result': '任务结果',
   'category.instruction-following': '指令理解与遵循',
   'category.product-interaction': '产品功能与交互',
@@ -27,6 +28,13 @@ export const zh = {
 /** The feedback namespace key union. */
 export type MessageFeedbackKey = keyof typeof zh
 
+/** @param code - Settled feedback failure. @returns The message shown next to the failed action. */
+export function feedbackErrorKey(code: string): MessageFeedbackKey {
+  if (code === 'version-conflict') return 'error.conflict'
+  if (code === 'note-too-large') return 'error.noteTooLarge'
+  return 'error.generic'
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     /** The feedback surface's copy: the message controls, the dialog, and the acknowledgement. */
@@ -43,7 +51,8 @@ export const en = {
   'dialog.title': 'Submit feedback',
   'dialog.categories': 'Feedback category',
   'dialog.detail': 'Feedback details',
-  'dialog.hint': 'Add details to help us improve. Your submission will include the current conversation log.',
+  'dialog.hint': 'Add an optional note to this reply’s rating in the current chat.',
+  'dialog.save': 'Save note',
   'category.task-result': 'Task result',
   'category.instruction-following': 'Instruction understanding and following',
   'category.product-interaction': 'Product features and interaction',
@@ -67,7 +76,8 @@ export const ja = {
   'dialog.title': 'フィードバックを送信',
   'dialog.categories': 'フィードバックのカテゴリ',
   'dialog.detail': 'フィードバックの詳細',
-  'dialog.hint': '改善のため詳細を追加してください。現在の会話ログが送信内容に含まれます。',
+  'dialog.hint': '必要に応じて、この回答の評価にメモを追加できます。',
+  'dialog.save': 'メモを保存',
   'category.task-result': 'タスク結果',
   'category.instruction-following': '指示の理解と遵守',
   'category.product-interaction': '製品機能と操作',
@@ -91,7 +101,8 @@ export const es = {
   'dialog.title': 'Enviar comentarios',
   'dialog.categories': 'Categoría de comentarios',
   'dialog.detail': 'Detalles de comentarios',
-  'dialog.hint': 'Añade detalles para ayudarnos a mejorar. Su envío incluirá el registro de conversación actual.',
+  'dialog.hint': 'Añade una nota opcional a la valoración de esta respuesta.',
+  'dialog.save': 'Guardar nota',
   'category.task-result': 'Resultado de la tarea',
   'category.instruction-following': 'Comprensión y seguimiento de instrucciones.',
   'category.product-interaction': 'Características del producto e interacción.',
@@ -115,7 +126,8 @@ export const fr = {
   'dialog.title': 'Soumettre des commentaires',
   'dialog.categories': 'Catégorie de commentaires',
   'dialog.detail': 'Détails des commentaires',
-  'dialog.hint': 'Ajoutez des détails pour nous aider à nous améliorer. Votre soumission inclura le journal de conversation actuel.',
+  'dialog.hint': 'Ajoutez une note facultative à l’évaluation de cette réponse.',
+  'dialog.save': 'Enregistrer la note',
   'category.task-result': 'Résultat de la tâche',
   'category.instruction-following': 'Compréhension et suivi des instructions',
   'category.product-interaction': 'Caractéristiques du produit et interaction',
@@ -139,7 +151,8 @@ export const de = {
   'dialog.title': 'Feedback abgeben',
   'dialog.categories': 'Feedback-Kategorie',
   'dialog.detail': 'Feedback-Details',
-  'dialog.hint': 'Fügen Sie Details hinzu, um uns bei der Verbesserung zu helfen. Ihre Einreichung enthält das aktuelle Gesprächsprotokoll.',
+  'dialog.hint': 'Fügen Sie der Bewertung dieser Antwort optional eine Notiz hinzu.',
+  'dialog.save': 'Notiz speichern',
   'category.task-result': 'Aufgabenergebnis',
   'category.instruction-following': 'Anweisungen verstehen und befolgen',
   'category.product-interaction': 'Produkteigenschaften und Interaktion',
@@ -163,7 +176,8 @@ export const ru = {
   'dialog.title': 'Отправить отзыв',
   'dialog.categories': 'Категория обратной связи',
   'dialog.detail': 'Подробности обратной связи',
-  'dialog.hint': 'Добавьте детали, чтобы помочь нам стать лучше. Ваше сообщение будет включать текущий журнал разговоров.',
+  'dialog.hint': 'При желании добавьте заметку к оценке этого ответа.',
+  'dialog.save': 'Сохранить заметку',
   'category.task-result': 'Результат задачи',
   'category.instruction-following': 'Понимание и следование инструкциям',
   'category.product-interaction': 'Особенности продукта и взаимодействие',
@@ -187,7 +201,8 @@ export const pt = {
   'dialog.title': 'Enviar comentários',
   'dialog.categories': 'Categoria de comentários',
   'dialog.detail': 'Detalhes do feedback',
-  'dialog.hint': 'Adicione detalhes para nos ajudar a melhorar. Seu envio incluirá o registro da conversa atual.',
+  'dialog.hint': 'Adicione uma nota opcional à avaliação desta resposta.',
+  'dialog.save': 'Salvar nota',
   'category.task-result': 'Resultado da tarefa',
   'category.instruction-following': 'Compreensão e seguimento das instruções',
   'category.product-interaction': 'Recursos e interação do produto',

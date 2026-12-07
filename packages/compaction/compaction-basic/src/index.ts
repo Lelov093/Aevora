@@ -266,12 +266,14 @@ export class BasicCompactionEngine extends CompactionEngine {
    * @param input - replayed conversation prefix (system, tools, and leading messages) to condense.
    * @param agent - supplies routed-model history, fallback model, and session id.
    * @param signal - optional cancellation forwarded to the adapter.
+   * @param startSeq - owning compaction/start event when invoked by the region transaction.
    * @returns safe text summary blocks and the exact auxiliary call envelope and output.
    */
   protected async summarize(
     input: SummarizationInput,
     agent: Agent,
     signal?: AbortSignal,
+    startSeq?: number,
   ): Promise<SummaryResult> {
     const target = conversationTarget(agent)
     const config = target === undefined
@@ -280,7 +282,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     const summaryConfig = this.config.summaryInstructions === undefined
       ? config
       : { ...config, summaryInstructions: this.config.summaryInstructions }
-    return summarizeWithLlm(this.ctx, summaryConfig, input, agent, signal)
+    return summarizeWithLlm(this.ctx, summaryConfig, input, agent, signal, startSeq)
   }
 
   /**
@@ -466,7 +468,7 @@ export class BasicCompactionEngine extends CompactionEngine {
   private regionDependencies(): Parameters<typeof compactSurfaceRegion>[0] {
     return {
       meter: this.ctx.tokenMeter,
-      summarize: (input, owner, abort) => this.summarize(input, owner, abort),
+      summarize: (input, owner, abort, startSeq) => this.summarize(input, owner, abort, startSeq),
       recover: (error, agent, sourceEventSeqs, signal) => this.ctx.waterfall('compaction/summary-error', {
         session: agent.session,
         sourceEventSeqs,

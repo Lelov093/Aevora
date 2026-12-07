@@ -2,10 +2,11 @@
 
 import type { OceanSceneActivationProjection, OceanSceneNodeState, OceanSceneProjection } from '../scene-projection.ts'
 import type { ActivationStage, ActivationTraceEvent, ActivationTraceStatus, CognitiveNode, CognitiveWorldSnapshot, ContextFragment, ProvenanceStatus, SourceEvidence } from '../types.ts'
+import type { stepFeedback } from './step-feedback.ts'
 import type { OceanVector3 } from './renderer.ts'
 import { qualifyLabels, readableTitle, sourceLabel, type DisplayName, type LabelText } from './display-labels.ts'
 import { deriveDisplayLayout } from './display-layout.ts'
-import { en, packetLabels, stageLabels } from './locales.ts'
+import { activationLabel, en, packetLabels } from './locales.ts'
 import { regionTokens, type RegionColor } from './scene/visual-tokens.ts'
 
 interface DisplayObject extends DisplayName {
@@ -30,6 +31,7 @@ export interface DisplaySource extends DisplayObject {
   regionId: string
   neighborhoodId: string | undefined
   state: OceanSceneNodeState
+  origin?: 'recallDirect' | 'recallVia' | 'recallPinned'
   detail: CognitiveNode | undefined
   summary: string | undefined
 }
@@ -74,6 +76,7 @@ export interface DisplayCore extends DisplayObject {
 
 /** Renderer input for a Session or one of its local recursive views. */
 export interface DisplayProjection {
+  feedback?: ReturnType<typeof stepFeedback>
   traceId: string
   layout: { seed: number }
   recursiveView: boolean
@@ -83,7 +86,7 @@ export interface DisplayProjection {
   activationProjections: readonly DisplayActivation[]
   contextFragments: readonly DisplayFragment[]
   packets: readonly DisplayPacket[]
-  relations: readonly { id: string; fromId: string; toId: string; state: string; evidence: ProvenanceStatus }[]
+  relations: readonly { id: string; fromId: string; toId: string; kind: string; state: string; evidence: ProvenanceStatus }[]
   traceEvents: readonly ActivationTraceEvent[]
   aggregationCore: DisplayCore
 }
@@ -105,9 +108,11 @@ function neighborhoodLabel(id: string, label: string, t: LabelText) {
  * @param scene - Current Session scene.
  * @param world - Shared world read model. Renderer-only callers can supply the scene alone.
  * @param t - Localized object names. Renderer-only callers default to English.
- * @returns The same evidence and identities with readable labels and Temp-pre display coordinates.
+ * @param replaying - Whether a historical request or cursor is selected, so unversioned Memory references retain only their recorded identity.
+ * @param coreAction - Localized action available on the current request core.
+ * @returns The same evidence and identities with readable labels and display coordinates.
  */
-export function buildDisplayProjection(scene: OceanSceneProjection, world?: CognitiveWorldSnapshot, t: LabelText = key => en[key]): DisplayProjection {
+export function buildDisplayProjection(scene: OceanSceneProjection, world?: CognitiveWorldSnapshot, t: LabelText = key => en[key], replaying = false, coreAction?: string): DisplayProjection {
   const semanticRegions = world?.regions ?? Array.from(new Map(scene.nodes.map(node => [
     node.regionId, { regionId: node.regionId, label: String(node.regionId), kind: 'unknown', layoutAnchor: origin, visibility: 'visible' },
   ])).values())
@@ -139,26 +144,54 @@ export function buildDisplayProjection(scene: OceanSceneProjection, world?: Cogn
   }] : []), item => displayById.get(item.regionId)?.label)
   const neighborhoodById = new Map(neighborhoods.map(item => [item.id, item]))
   const membership = new Map((scene.neighborhoods ?? []).flatMap(item => item.memberRefs.map(id => [id, item.neighborhoodId] as const)))
+  const revisions = new Map<string, number | undefined>()
+  for (const fragment of scene.manifest?.fragments ?? []) {
+    for (const id of fragment.sourceRefs) revisions.set(id, fragment.sourceRevision)
+  }
+  const origins = new Map<string, NonNullable<DisplaySource['origin']>>()
+  for (const e of scene.traceEvents) {
+    if (e.traceId !== scene.aggregationCore.traceId) continue
+    const data = e.data
+    const [from, to] = e.sourceRefs
+    for (const id of e.sourceRefs) {
+      if (replaying && id.startsWith('memory:') && !revisions.has(id)) revisions.set(id, undefined)
+    }
+    if (from && data && typeof data === 'object') {
+      if ('sourceRevision' in data && typeof data.sourceRevision === 'number') revisions.set(from, data.sourceRevision)
+      if ('fromRevision' in data && typeof data.fromRevision === 'number') revisions.set(from, data.fromRevision)
+      if (to && 'targetRevision' in data && typeof data.targetRevision === 'number') revisions.set(to, data.targetRevision)
+    }
+    const origin = activationLabel(e)
+    if (origin !== 'recallDirect' && origin !== 'recallVia' && origin !== 'recallPinned') continue
+    const ids = origin === 'recallVia' ? e.sourceRefs.slice(1,2) : e.sourceRefs
+    for (const id of ids) if (!origins.has(id)) origins.set(id,origin)
+  }
   const sources = qualifyLabels(scene.nodes.flatMap((node): DisplaySource[] => {
     if (!displayById.has(node.regionId)) return []
-    const detail = worldNodes.get(node.sourceId)
-    const summary = node.summary ?? detail?.summary
-    const title = readableTitle(node.title, node.sourceId) ?? readableTitle(detail?.title, node.sourceId)
+    const current = worldNodes.get(node.sourceId)
+    const revision = revisions.get(node.sourceId)
+    const historicalOnly = revisions.has(node.sourceId) && (revision === undefined || revision !== (current?.revision ?? node.revision))
+    const detail = historicalOnly ? undefined : current
+    const origin = origins.get(node.sourceId)
+    const summary = historicalOnly ? undefined : node.summary ?? detail?.summary
+    const historicalTitle = revision === undefined ? node.sourceId : node.sourceId + ' · ' + t('revision') + ' ' + revision
+    const title = historicalOnly ? historicalTitle : readableTitle(node.title, node.sourceId) ?? readableTitle(detail?.title, node.sourceId)
     return [{
       id: node.sourceId, label: sourceLabel(t, detail?.kind ?? node.kind, title, summary), detail, summary,
       regionId: node.regionId, neighborhoodId: detail?.neighborhoodId ?? membership.get(node.sourceId),
-      position: project(node.position, node.regionId), state: node.state,
+      position: project(node.position, node.regionId), state: node.state, ...(origin && {origin}),
       evidence: detail?.provenanceStatus ?? scene.provenanceStatus,
     }]
   }), item => neighborhoodById.get(item.neighborhoodId ?? '')?.label ?? displayById.get(item.regionId)?.label)
   const sourceById = new Map(sources.map(item => [item.id, item]))
   const traceId = String(scene.aggregationCore.traceId)
   const traceEvents = scene.traceEvents.filter(event => event.traceId === scene.aggregationCore.traceId).toSorted((left, right) => left.eventSeq - right.eventSeq)
-  const eventSeqs = new Set(traceEvents.map(event => event.eventSeq))
+  const eventBySeq = new Map(traceEvents.map(event => [event.eventSeq, event]))
   const activationProjections = qualifyLabels((scene.activationProjections ?? []).flatMap((item): DisplayActivation[] => {
     const source = sourceById.get(item.sourceId)
-    return source && item.traceId === scene.aggregationCore.traceId && eventSeqs.has(item.eventSeq) ? [{
-      id: item.projectionId, label: `${t(stageLabels[item.stage])} · ${source.label}`, labelQualifier: source.labelQualifier,
+    const event = eventBySeq.get(item.eventSeq)
+    return source && item.traceId === scene.aggregationCore.traceId && event ? [{
+      id: item.projectionId, label: `${t(activationLabel(event))} · ${source.label}`, labelQualifier: source.labelQualifier,
       sourceId: item.sourceId, stage: item.stage,
       position: project(item.position, source.regionId), state: item.state, eventSeq: item.eventSeq, evidence: scene.provenanceStatus,
     }] : []
@@ -177,7 +210,8 @@ export function buildDisplayProjection(scene: OceanSceneProjection, world?: Cogn
     }
   }))
   const aggregationCore: DisplayCore = {
-    id: `core:${traceId}`, label: t('aggregationCore'), position: scene.aggregationCore.position,
+    id: `core:${traceId}`, label: coreAction ? t('aggregationCore') + ' · ' + coreAction : t('aggregationCore'),
+    ...(coreAction && {labelQualifier:coreAction}), position: scene.aggregationCore.position,
     status: scene.aggregationCore.status, evidence: scene.aggregationCore.provenanceStatus,
   }
   const packets: DisplayPacket[] = []
@@ -212,7 +246,7 @@ export function buildDisplayProjection(scene: OceanSceneProjection, world?: Cogn
   const relations = scene.edges.flatMap(edge => {
     const relation = relationsById.get(edge.relationId)
     return sourceById.has(edge.fromId) && sourceById.has(edge.toId) && (!relation || relation.visibility === 'visible') ? [{
-      id: edge.relationId, fromId: edge.fromId, toId: edge.toId, state: edge.state,
+      id: edge.relationId, fromId: edge.fromId, toId: edge.toId, kind: relation?.memoryKind ?? edge.kind, state: edge.state,
       evidence: relation?.provenanceStatus ?? scene.provenanceStatus,
     }] : []
   })

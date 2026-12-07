@@ -38,6 +38,8 @@ export const ja = {
   'aevora.pending': "未接続",
   'aevora.account.title': "Aevora アカウント",
   'aevora.account.pending': "Aevora アカウントは未接続です。ローカル機能はログインせず利用でき、モデルは設定で個別に構成できます。",
+  'aevora.companion.show': 'コンパニオンを表示',
+  'aevora.companion.unavailable': 'コンパニオンを表示できませんでした。もう一度お試しください。',
   'aevora.feedback.title': "フィードバック",
   'aevora.feedback.pending': "Aevora のフィードバック窓口は未接続です。",
   'aevora.rating.title': "回答の評価",

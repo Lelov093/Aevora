@@ -1,0 +1,31 @@
+.directory-heading { display: grid; gap: 6px; min-width: 0; padding: 11px 11px 9px; }
+.directory-heading p { margin: 0; color: var(--ocean-muted); font-size: 11px; line-height: 1.4; }
+.directory-list { min-width: 0; min-height: 0; display: grid; align-content: start; gap: 5px; padding: 2px 10px 10px; overflow: auto; scrollbar-width: thin; overscroll-behavior-y: contain; }
+.directory-views { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--ocean-border); border-radius: 9px; background: var(--ocean-card); }
+.directory-views button { appearance: none; flex: 1; min-width: 0; padding: 4px 2px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--ocean-muted); cursor: pointer; font: inherit; font-size: 10px; white-space: nowrap; }
+.directory-views button:hover { color: var(--ocean-ink); }
+.directory-views button[aria-pressed="true"] { color: var(--ocean-action); border-color: var(--ocean-accent-border); background: var(--ocean-accent-surface); }
+.search { display:flex; align-items:center; gap:5px; min-width:0; padding:4px 7px; background:var(--ocean-paper); color:var(--ocean-muted); border:1px solid var(--ocean-border); border-radius:var(--aevora-radius-control,8px); }
+.search:focus-within { border-color:var(--ocean-action); }
+.search input { appearance:none; min-width:0; width:100%; font:inherit; font-size:12px; color:var(--ocean-ink); background:transparent; border:0; outline:0; padding:3px 0; }
+.search input::placeholder { color:var(--ocean-muted); }
+.search button { appearance:none; display:inline-flex; place-content:center; padding:0 3px; border:0; color:var(--ocean-action); background:transparent; cursor:pointer; }
+.attempt, .read-request { appearance:none; display:flex; align-items:center; justify-content:space-between; gap:5px; padding:7px 8px; cursor:pointer; text-align:start; font-size:11px; color:var(--ocean-action); border:1px solid var(--ocean-border); border-radius:var(--aevora-radius-control,8px); background:var(--ocean-soft); }
+.read-request { background: var(--ocean-accent-surface); border-color: var(--ocean-accent-border); font-size: 12px; line-height: 1.4; font-weight: 600; }
+.attempt:hover, .read-request:hover, .read-request[aria-current] { border-color: var(--ocean-action); }
+.group { display:grid; align-content:start; gap:4px; min-width:0; }
+.group .item { appearance:none; display:grid; grid-template-columns:minmax(0,1fr); gap:2px; width:100%; padding:7px 8px; text-align:start; font:inherit; font-size:12px; line-height:1.4; border:1px solid transparent; border-radius:var(--aevora-radius-control,8px); color:var(--ocean-ink); background:transparent; cursor:pointer; }
+.group .item:hover, .group .item:focus-visible { border-color:var(--ocean-border); background:var(--ocean-soft); }
+.group .item[aria-current="true"] { border-color:var(--ocean-border); border-inline-start:3px solid var(--ocean-action); padding-inline-start:6px; background:var(--ocean-soft); font-weight:600; }
+.item span, .item small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.item small, .note, .pages { color:var(--ocean-muted); font-size:11px; line-height:1.5; }
+.item[aria-current="true"] > span { white-space:normal; overflow-wrap:anywhere; }
+.item .row-state { color:var(--ocean-action); font-weight:500; }
+.note { margin:5px 1px; }
+.item[data-unavailable="true"] span { color:var(--ocean-muted); }
+.pages { display:flex; justify-content:space-between; align-items:center; }
+.pages button { appearance:none; display:inline-grid; padding:3px 8px; width:auto; border:1px solid var(--ocean-border); border-radius:var(--aevora-radius-control,8px); background:var(--ocean-soft); color:var(--ocean-action); cursor:pointer; }
+.detail { display:grid; gap:9px; padding:11px; border:1px solid var(--ocean-border); border-radius:12px; background:var(--ocean-card); min-width:0; }
+.detail h3, .detail h4, .detail p { margin:0; }
+.detail p { font-size:12px; line-height:1.6; overflow-wrap:anywhere; white-space:pre-wrap; }
+.detail h4 { font-size:12px; color:var(--ocean-muted); }

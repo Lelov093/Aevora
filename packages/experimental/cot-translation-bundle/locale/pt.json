@@ -2,6 +2,6 @@
   "meta": {
     "title": "Tradução automática de raciocínio",
     "description": "Tradução automática de raciocínio expandido; o texto fonte é enviado ao serviço selecionado.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

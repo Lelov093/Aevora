@@ -10,6 +10,7 @@
 
 import type { Message, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { SessionLogOffset, SessionSeq } from './types.ts'
+export { ToolHistoryProjection } from './tool-history.ts'
 import { KNOWN_SESSION_EVENT_TYPES, MESSAGE_PROJECTION_EVENT_TYPES } from './known-event-types.ts'
 import type {
   SessionEvent,
@@ -130,6 +131,8 @@ export function deriveEventMessage(
     // Ordinary prompts and injected context retain producer-owned framing.
     // See Derived history in packages/core/session/README.md.
     case 'user/message': {
+      const { content, source } = event.data
+      if (event.surfaceOp !== 'append' && content.length === 0 && 'form' in source && source.form === 'recall') return null
       return event.data
     }
     // Empty system and developer nodes retain their surface positions without

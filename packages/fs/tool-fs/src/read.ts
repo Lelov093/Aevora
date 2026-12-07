@@ -69,7 +69,7 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:read',
     order: ctx.systemPrompt.getSectionOrder('TOOL_READ'),
-    text: ({ scope }) => ctx.tools.get('read', scope) === undefined
+    text: ({ scope, toolSet }) => ctx.tools.get('read', scope, toolSet) === undefined
       ? ''
       : 'Use the read tool — not shell commands like cat — to inspect text files. Use offset and limit to continue reading large files.',
   })

@@ -1,0 +1,43 @@
+{
+  "extends": "../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
+  },
+  "include": [
+    "src/client",
+    "src/css-modules.d.ts",
+    "src/call-review.ts",
+    "src/memory-world.ts",
+    "src/projection.ts",
+    "src/provider.ts",
+    "src/recall-layout.ts",
+    "src/request-input.ts",
+    "src/request-sources.ts",
+    "src/scene-projection.ts",
+    "src/schema.ts",
+    "src/session-event-mapping.ts",
+    "src/session-events.ts",
+    "src/session-scene-loader.ts",
+    "src/types.ts"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../memory/tsconfig.client.json" },
+    { "path": "../../util/brand" },
+    { "path": "../../util/values" },
+    { "path": "../../core/session" },
+    { "path": "../../session/session-format-catalog" },
+    { "path": "../../llm/llm" },
+    { "path": "../../session/session-projection" },
+    { "path": "../../api/session-controller/tsconfig.client.json" },
+    { "path": "../../client/locale/tsconfig.client.json" },
+    { "path": "../../client/ui-conversation/tsconfig.client.json" },
+    { "path": "../../client/ui-primitives" },
+    { "path": "../../client/ui-renderer" },
+    { "path": "../../client/ui-session" },
+    { "path": "../../client/ui-sidebar-right" },
+    { "path": "../../client/ui-slots" }
+  ]
+}

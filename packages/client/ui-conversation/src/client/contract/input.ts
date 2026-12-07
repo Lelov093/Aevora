@@ -306,6 +306,8 @@ export interface InputState {
   readonly occurrences: readonly Occurrence[]
   /** Messages still waiting for their own turn. */
   readonly queue: InboxState['next-turn']
+  /** Increases after each confirmed message submission from this composer. */
+  readonly messageReceipt?: number
 }
 
 /**

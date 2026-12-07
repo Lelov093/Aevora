@@ -1,71 +1,55 @@
-/** Aevora-specific controls rendered inside the existing DSH Plugins page. */
-import type { ReactNode } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+/** Independent switches for companion features provided by the Aevora control plugin. */
+import { useState, useSyncExternalStore } from 'react'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { DesktopPetSettings } from './pet-session.ts'
 import type { AevoraControlKey } from './locales.ts'
-import type { AevoraControlInjected, AevoraFeature } from './controller.ts'
 import css from './AevoraPluginsTab.module.css'
 
-/** Props supplied by the Plugins page and the Aevora control registration. */
-export type AevoraPluginsTabProps = PropsRuntime<'plugins.tab'>
-  & PropsLocale<'settings.aevoraControl'>
-  & InjectFace<AevoraControlInjected>
+const capabilities = {
+  petEnabled: ['petTitle', 'petDescription'],
+  diaryEnabled: ['diaryTitle', 'diarySwitchDescription'],
+  memoryDreamEnabled: ['memoryDreamTitle', 'memoryDreamDescription'],
+  readingEnabled: ['readingTitle', 'readingSwitchDescription'],
+  qqEnabled: ['qqTitle', 'qqSwitchDescription'],
+  douyinEnabled: ['douyinTitle', 'douyinSwitchDescription'],
+} as const satisfies Partial<Record<keyof DesktopPetSettings, readonly [AevoraControlKey, AevoraControlKey]>>
 
-function phaseLabel(feature: AevoraFeature, t: (key: AevoraControlKey, params?: Record<string, string>) => string): string {
-  if (!feature.available) return t('unavailableFeature')
-  if (!feature.enabled) return t('stopped')
-  if (feature.phase === 'failed') return t('failed')
-  return feature.phase === 'active' ? t('running') : t('enabled')
+/** Profile settings supplied to the Aevora Plugins tab. */
+export type AevoraPluginsTabProps = PropsRuntime<'plugins.tab'> & PropsLocale<'settings.aevoraControl'> & {
+  form: ConfigForm<DesktopPetSettings>
 }
 
-function phaseState(feature: AevoraFeature): 'done' | 'idle' | 'ongoing' | 'error' {
-  if (!feature.available || !feature.enabled) return 'idle'
-  if (feature.phase === 'failed') return 'error'
-  if (feature.phase === 'active') return 'done'
-  return 'ongoing'
-}
-
-/** Render Aevora capability cards and their existing Loader switches. */
-export function AevoraPluginsTab(props: AevoraPluginsTabProps): ReactNode {
-  const { t } = props
-  const state = props.useAevoraControl(snapshot => snapshot)
-  return (
-    <section className={css.page} aria-busy={state.status === 'loading'}>
-      <header className={css.heading}>
+/** Render the feature switches above the profile's independently managed plugin entries. */
+export function AevoraPluginsTab({ t, form }: AevoraPluginsTabProps) {
+  const settings = useSyncExternalStore(listener => form.subscribe(listener), () => form.getSnapshot())
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const update = async (key: keyof typeof capabilities, value: boolean) => {
+    setBusy(true)
+    setFailed(false)
+    try { setFailed(!await form.set(key, value)) }
+    catch { setFailed(true) }
+    finally { setBusy(false) }
+  }
+  return <div className={css.cards} aria-busy={busy || settings.status === 'loading'}>
+    {failed && <p className={css.notice} role="alert">{t('serviceSwitchError')}</p>}
+    {(Object.keys(capabilities) as (keyof typeof capabilities)[]).map(key => {
+      const [name, purpose] = capabilities[key]
+      const title = t(name)
+      const enabled = settings.status === 'ready' && settings.value?.[key] === true
+      const status = settings.status === 'ready' ? (enabled ? 'enabled' : 'disabled')
+        : settings.status === 'loading' ? 'loading' : 'featureUnavailable'
+      return <article key={key} aria-label={title} data-aevora-switch-card>
         <div>
-          <h2>{t('title')}</h2>
-          <p>{t('description')}</p>
+          <h3><StateDot state={enabled ? 'done' : 'idle'} />{title}</h3>
+          <p>{t(purpose)}</p>
+          <small>{t(status)}</small>
         </div>
-        <Button variant="outline" size="sm" onClick={props.refresh} disabled={state.status === 'loading'}>{t('refresh')}</Button>
-      </header>
-      {state.status === 'loading' && state.features.length === 0 ? <p className={css.notice} role="status">{t('loading')}</p> : null}
-      {state.status === 'error' ? <p className={css.notice} role="alert">{t('error')}</p> : null}
-      {state.status === 'ready' ? (
-        <div className={css.cards}>
-          {state.features.map((feature) => {
-            const title = t(feature.title)
-            const locked = !feature.available || feature.readOnlyReason !== undefined
-            return (
-              <article className={css.card} key={feature.id}>
-                <div className={css.cardCopy}>
-                  <div className={css.cardTitle}>
-                    <StateDot state={phaseState(feature)} />
-                    <h3>{title}</h3>
-                  </div>
-                  <p>{t(feature.description)}</p>
-                  <span className={css.status}>{phaseLabel(feature, t)}</span>
-                </div>
-                <Switch
-                  checked={feature.enabled}
-                  label={t('toggle', { name: title })}
-                  disabled={locked || state.busy !== undefined}
-                  onChange={(enabled) => { props.toggle(feature, enabled) }}
-                />
-              </article>
-            )
-          })}
-        </div>
-      ) : null}
-    </section>
-  )
+        <Switch label={t('toggle', { name: title })} checked={enabled}
+          disabled={busy || settings.status !== 'ready' || !settings.writable} onChange={value => void update(key, value)} />
+      </article>
+    })}
+  </div>
 }

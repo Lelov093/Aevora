@@ -3,6 +3,9 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
+import { CONVERSATION_PREFERENCE_POLICY, readConversationPreference } from './conversation-preference.ts'
+import { personalMaterialFilter, type PersonalMaterial } from './personal-evidence.ts'
 import { memoryDomainSpec } from './storage.ts'
 import {
   MemoryEvidenceId,
@@ -50,6 +53,7 @@ export function createDomainMemoryStore(table: KvTable<MemoryIdType, MemoryItem>
 export class MemoryService extends TypertRemoteService implements MemoryProvider {
   static inject = ['storageDomain']
   private provider?: MemoryProvider
+  private preferenceWrites = Promise.resolve()
 
   constructor(ctx: Context) { super(ctx, 'memory') }
 
@@ -66,7 +70,10 @@ export class MemoryService extends TypertRemoteService implements MemoryProvider
       if (process.env.AEVORA_DEMO === '1' && this.provider.getSnapshot().length === 0) {
         for (const input of DEMO_MEMORY_INPUTS) await this.provider.createConfirmed(input)
       }
-      this.ctx.effect(() => async () => { await domain.close() }, 'memory.domainClose')
+      this.ctx.effect(() => async () => {
+        await this.preferenceWrites
+        await domain.close()
+      }, 'memory.domainClose')
     } catch (error) {
       await domain.close()
       throw error
@@ -80,11 +87,20 @@ export class MemoryService extends TypertRemoteService implements MemoryProvider
   @Remote
   get(id: MemoryIdType): MemoryItem | undefined { return this.requireProvider().get(id) }
   @Remote
-  createConfirmed(input: ConfirmedMemoryInput): Promise<MemoryItem> { return this.requireProvider().createConfirmed(input) }
+  async createConfirmed(input: ConfirmedMemoryInput): Promise<MemoryItem> {
+    await this.admit(input)
+    return this.requireProvider().createConfirmed(input)
+  }
   @Remote
-  createCandidate(input: CandidateMemoryInput): Promise<MemoryItem> { return this.requireProvider().createCandidate(input) }
+  async createCandidate(input: CandidateMemoryInput): Promise<MemoryItem> {
+    await this.admit(input)
+    return this.requireProvider().createCandidate(input)
+  }
   @Remote
-  confirm(id: MemoryIdType, expectedRevision: number, confirmation: MemoryConfirmation): Promise<MemoryItem> {
+  async confirm(id: MemoryIdType, expectedRevision: number, confirmation: MemoryConfirmation): Promise<MemoryItem> {
+    const prior = this.requireProvider().get(id)
+    if (prior) await this.admit(prior)
+    await this.admit(confirmation)
     return this.requireProvider().confirm(id, expectedRevision, confirmation)
   }
   @Remote
@@ -92,7 +108,9 @@ export class MemoryService extends TypertRemoteService implements MemoryProvider
     return this.requireProvider().reject(id, expectedRevision, reason)
   }
   @Remote
-  update(id: MemoryIdType, expectedRevision: number, change: MemoryUpdate): Promise<MemoryItem> {
+  async update(id: MemoryIdType, expectedRevision: number, change: MemoryUpdate): Promise<MemoryItem> {
+    const prior = this.requireProvider().get(id)
+    if (prior) await this.admit({ ...prior, ...change, sourceEvidence: change.sourceEvidence ?? prior.sourceEvidence })
     return this.requireProvider().update(id, expectedRevision, change)
   }
   @Remote
@@ -105,6 +123,54 @@ export class MemoryService extends TypertRemoteService implements MemoryProvider
   }
   @Remote
   delete(id: MemoryIdType, expectedRevision: number): Promise<boolean> { return this.requireProvider().delete(id, expectedRevision) }
+
+  /**
+   * Learn a standing preference from a committed local owner message. A later
+   * correction for the same stated scene supersedes the active revision.
+   * @param session - Live owner Session containing the evidence.
+   * @param seq - Admitted user-message position.
+   * @returns After any applicable preference has committed.
+   */
+  async learnConversationPreference(session: Session, seq: SessionSeq): Promise<void> {
+    const sessions = this.ctx.get('sessions')
+    const event = session.eventAt(seq)
+    if (sessions?.get(session.id) !== session || event?.type !== 'user/message'
+      || event.sourceEventSeqs?.length || event.surfaceOp !== 'append') return
+    const { source, content, id } = event.data
+    if (source.kind !== 'user' || !('rpcId' in source) || 'principal' in source || 'aevoraOwnerQq' in source
+      || content.length !== 1 || content[0]?.type !== 'text') return
+    const preference = readConversationPreference(content[0].text)
+    if (!preference) return
+    const evidence = {
+      evidenceId: MemoryEvidenceId(`conversation-${id}`),
+      sourceKind: 'user-confirmation',
+      sourceRef: `session:${session.id}:${seq}`,
+      sessionId: session.id,
+      eventSeq: seq,
+      capturedAt: event.time,
+      confirmationMethod: 'explicit-user',
+    } as const
+    const write = this.preferenceWrites.then(async () => {
+      if (!await sessions.flush(session)) throw new Error('Memory requires persisted conversation evidence')
+      const previous = this.getSnapshot().find(item => item.policyVersion === CONVERSATION_PREFERENCE_POLICY
+        && item.scope.kind === 'user' && item.applicability === preference.applicability)
+      if (previous?.sourceEvidence.some(source => source.evidenceId === evidence.evidenceId)) return
+      if (previous?.revisionHistory?.some(revision => revision.sourceEvidence.some(source => source.evidenceId === evidence.evidenceId))) return
+      if (previous && previous.updatedAt > event.time) return
+      const confirmed = { ...preference, sourceEvidence: [evidence], confirmedAt: event.time }
+      if (previous) await this.update(previous.memoryId, previous.revision, { ...confirmed, recallState: 'enabled' })
+      else await this.createConfirmed({
+        ...confirmed, kind: 'preference', scope: { kind: 'user' }, policyVersion: CONVERSATION_PREFERENCE_POLICY,
+      })
+    })
+    this.preferenceWrites = write.then(() => undefined, () => undefined)
+    await write
+  }
+
+  private async admit(item: PersonalMaterial) {
+    const eligible = await personalMaterialFilter(this.ctx, [item])
+    if (!eligible(item)) throw Error('MEMORY_SOURCE_RESTRICTED')
+  }
 
   private requireProvider(): MemoryProvider {
     if (this.provider === undefined) throw new Error('memory service is not initialized')

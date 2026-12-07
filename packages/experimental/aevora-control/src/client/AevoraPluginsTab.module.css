@@ -13,6 +13,13 @@
   gap: 16px;
 }
 
+.headingActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .heading h2,
 .heading p,
 .card p { margin: 0; }
@@ -37,8 +44,74 @@
 .cardTitle h3 { margin: 0; font-size: 14px; font-weight: 500; line-height: 20px; }
 .status { font-size: 12px; }
 .notice { margin: 0; }
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+.choiceMenu { min-width: 0; max-width: 100%; }
+.choiceMenu button { max-width: 100%; }
+.choiceValue { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.keyFramePreview { display: block; max-width: 100%; height: auto; }
+
+.keyFrameDialog { width: min(520px, 100%); max-height: 100%; }
+.keyFrameDialogContent { min-height: 0; overflow-y: auto; }
+.keyFrameDialogBody,
+.frameQuestion { display: grid; gap: 8px; }
+.keyFrameDialogBody .card { align-items: stretch; flex-direction: column; gap: 8px; }
+.keyFrameDialogBody .cardCopy:empty { display: none; }
+.keyFrameDialogBody select { display: block; width: 100%; }
+.keyFrameDialogBody p { overflow-wrap: anywhere; }
+.frameQuestion > button { justify-self: start; }
+
+.readingCard { flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
+.readingCard .cardTitle { flex-wrap: wrap; }
+.readingDetails {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.readingDetails dt { color: var(--dsw-alias-label-secondary); }
+.readingDetails dd { margin: 0; overflow-wrap: anywhere; }
+.readingForm { display: grid; gap: 8px; }
+.readingForm > label, .readingFields label, .readingAllowance > label:first-child { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
+.readingForm strong { font-size: 14px; font-weight: 500; }
+.readingFields { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.readingFields label { flex: 1 1 160px; }
+.readingAllowance { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.readingAllowance > label:first-child { flex: 1 1 160px; }
+.readingActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+@media (pointer: coarse) {
+  .readingForm input { font-size: max(16px, 1em); }
+}
 
 @media (max-width: 560px) {
   .heading,
   .card { align-items: stretch; flex-direction: column; }
 }
+
+.pageTabs { margin-block: 16px; max-width: 100%; }
+.pageBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-block-start: 16px; }
+.disclosure > summary, .qqReceipt > summary { cursor: pointer; }
+.disclosure > summary { padding-block: 8px; font-weight: 500; }
+.qqConversation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.readingCard, .qqConversation, .qqReceipt { overflow-wrap: anywhere; min-width: 0; }
+.qqReceipt { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.qqReceipt code { display: block; margin-block-start: 6px; white-space: pre-wrap; }
+.readingForm { grid-template-columns: minmax(0, 1fr); }

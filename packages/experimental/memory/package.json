@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-experimental-memory",
-  "description": "Experimental confirmed Memory domain and Host provider for Aevora",
+  "description": "Experimental confirmed Memory domain, Host provider, and keyless fixtures for Aevora",
   "version": "0.2.1-rc.3",
   "publishConfig": {
     "access": "public"

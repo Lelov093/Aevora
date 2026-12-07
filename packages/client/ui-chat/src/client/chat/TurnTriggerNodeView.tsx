@@ -8,7 +8,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatNodeViewProps } from '../contract/slots.ts'
 import { formatMessageClock } from './message-chrome.ts'
-import { NoticeBody } from './ContextBody.tsx'
+import { NoticeBody, noticeSummary } from './ContextBody.tsx'
 import { turnTriggerDetails, type TurnTriggerIcon } from './turn-trigger.ts'
 import css from './TurnTriggerNodeView.module.css'
 
@@ -30,6 +30,7 @@ export function TurnTriggerNodeView({ node, t }: Pick<ChatNodeViewProps<'turn-tr
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   const details = turnTriggerDetails(node.data)
+  const summary = node.data.form === 'notice' ? noticeSummary(node.data.source) : null
   const TriggerIcon = TRIGGER_ICONS[details.icon]
   const date = new Date(node.data.time)
   const time = formatMessageClock(node.data.time, t)
@@ -43,7 +44,10 @@ export function TurnTriggerNodeView({ node, t }: Pick<ChatNodeViewProps<'turn-tr
       </button>
       {open && <div id={bodyId} className={css.body}>
         <p className={css.explanation}>{t('message.trigger.explanation')}</p>
-        <div className={css.content}><NoticeBody content={node.data.content} source={node.data.source} t={t} /></div>
+        <div className={css.content}>
+          {summary !== null && <p className={css.explanation}>{summary}</p>}
+          <NoticeBody content={node.data.content} source={node.data.source} t={t} />
+        </div>
       </div>}
     </section>
   )

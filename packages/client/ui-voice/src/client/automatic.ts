@@ -8,7 +8,8 @@ import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { StreamPlayback } from './stream-playback.ts'
 import { speechDiagnostic, type SpeechDiagnostic } from './failure.ts'
-import type { VoiceReplyOutcome, VoiceRequestId, VoicePause, VoicePauseReason, VoicePlaybackObservation } from './output.ts'
+import type { VoiceReplyOutcome, VoiceRequestId, VoicePause, VoicePauseReason, VoicePlaybackId,
+  VoicePlaybackObservation, VoicePlaybackStop } from './output.ts'
 
 type Capabilities = Extract<Awaited<ReturnType<ClientRemote['tts']['capabilities']>>, { ok: true }>['value']
 type RequestId = ReturnType<SessionFace['getSnapshot']>['pendingSubmissions'][number]['requestId']
@@ -18,6 +19,7 @@ export interface AutomaticVoiceState {
   readonly session: SessionId | null
   readonly enabled: boolean
   readonly busy: boolean
+  readonly companion: boolean
   readonly available: boolean
   readonly notice: { readonly sequence: number; readonly kind: 'failed' | 'retried'; readonly diagnostic: SpeechDiagnostic | null } | null
 }
@@ -37,6 +39,7 @@ interface ReplySpeech {
   started: boolean
   finished: boolean
   muted: boolean
+  silent: boolean
   bytes: number
   limits: Capabilities['limits']
   step: number | null
@@ -50,8 +53,12 @@ export class AutomaticVoice {
   /** Ephemeral request/attempt identity and separately sourced audio observations. */
   readonly playback = createSnapshotStore<VoicePlaybackObservation | null>(null)
   private restricted = false
+  private companion = false
+  private speaker = true
   /** Explicit mode and its root-owned transient feedback. */
-  readonly state = createSnapshotStore<AutomaticVoiceState>({ session: null, enabled: false, busy: false, available: false, notice: null })
+  readonly state = createSnapshotStore<AutomaticVoiceState>({
+    session: null, enabled: false, busy: false, companion: false, available: false, notice: null,
+  })
   /** Shared incremental audio owner; manual playback replaces it through the apply callbacks. */
   readonly player: StreamPlayback
   private capabilities: Capabilities | undefined
@@ -62,6 +69,7 @@ export class AutomaticVoice {
   private readonly releases = new Set<Promise<void>>()
   private observers: (() => void)[] = []
   private readonly requests = new Set<RequestId>()
+  private readonly silentRequests = new Set<RequestId>()
   private readonly existing = new Set<RequestId>()
   private readonly steps = new Map<number, StepSpeech>()
   private current: ReplySpeech | undefined
@@ -93,18 +101,20 @@ export class AutomaticVoice {
   /** Toggle current-view mode from the user gesture; already running replies are not admitted.
    * @param sessionId - current composer owner.
    * @param restricted - require explicit authorization for each native prompt identity.
+   * @param companion - retain the Session independently of visible composer navigation.
    */
-  async toggle(sessionId: SessionId, restricted = false): Promise<void> {
+  async toggle(sessionId: SessionId, restricted = false, companion = false): Promise<void> {
     const previous = this.state.getSnapshot()
-    if (previous.busy) return
+    if (previous.busy || this.companion || (companion && previous.enabled)) return
     if (previous.enabled && previous.session === sessionId) { this.disable(); return }
     const binding = this.ctx.sessions.binding(sessionId)
     const retained = this.ctx.sessions.retainInfo(sessionId).getSnapshot()
-    if (binding === undefined || !retained.retainedBy.mainView || !this.capabilities?.streaming) return
+    if (binding === undefined || (!companion && !retained.retainedBy.mainView) || !this.capabilities?.streaming) return
     this.disable()
     this.restricted = restricted
+    this.companion = companion
     const activation = ++this.activation
-    this.state.set({ ...this.state.getSnapshot(), session: sessionId, enabled: false, busy: true })
+    this.state.set({ ...this.state.getSnapshot(), session: sessionId, enabled: false, busy: true, companion })
     try {
       // AudioContext construction and resume both begin before the first await.
       const preparation = this.player.prepare()
@@ -117,6 +127,7 @@ export class AutomaticVoice {
       for (const submission of binding.session.getSnapshot().pendingSubmissions) this.existing.add(submission.requestId)
       const observe = (): void => {
         if (activation !== this.activation) return
+        if (this.companion && this.ctx.sessions.binding(sessionId) !== binding) { this.disable(); return }
         const session = binding.session.getSnapshot()
         for (const submission of session.pendingSubmissions) {
           if (!this.restricted && !this.existing.has(submission.requestId)) this.requests.add(submission.requestId)
@@ -137,7 +148,7 @@ export class AutomaticVoice {
   }
 
   private accept(snapshot: ChatSnapshot, watermark: number): void {
-    let admission: { turn: number; seq: number; minStep: number; requestId: VoiceRequestId } | undefined
+    let admission: { turn: number; seq: number; minStep: number; requestId: VoiceRequestId; silent: boolean } | undefined
     if (this.requests.size > 0) {
       for (const number of snapshot.timeline.turnOrder) {
         if (number < watermark) continue
@@ -151,22 +162,24 @@ export class AutomaticVoice {
           const request = [...this.requests].find(id => id === source.rpcId)
           if (request === undefined) continue
           this.requests.delete(request)
+          const silent = this.silentRequests.delete(request) || !this.speaker
           const step = turn.steps.find(item => item.start !== undefined && item.start.seq <= user.seq
             && (item.end === undefined || item.end.seq >= user.seq))
           if (admission === undefined || user.seq > admission.seq) {
-            admission = { turn: number, seq: user.seq, minStep: step?.step ?? 0, requestId: request }
+            admission = { turn: number, seq: user.seq, minStep: step?.step ?? 0, requestId: request, silent }
           }
         }
       }
     }
     if (admission !== undefined && admission.seq !== this.current?.userSeq) {
-      this.player.stop()
+      this.player.stop('reply-replaced')
       this.steps.clear()
       const limits = this.capabilities?.streaming ? this.capabilities.limits : undefined
       if (limits === undefined) { this.current = undefined; this.notice('failed'); return }
       this.current = { requestId: admission.requestId, turn: admission.turn, userSeq: admission.seq, minStep: admission.minStep,
-        started: false, finished: false, muted: false, bytes: 0, limits, step: null, attempt: null }
-      this.player.begin(limits, (diagnostic) => { this.mute('failed', diagnostic) })
+        started: false, finished: false, muted: false, silent: admission.silent, bytes: 0, limits, step: null, attempt: null }
+      if (admission.silent) this.playback.set(null)
+      else this.player.begin(limits, (diagnostic) => { this.mute('failed', diagnostic) })
     }
     const current = this.current
     if (current === undefined || current.muted || current.finished) return
@@ -180,6 +193,15 @@ export class AutomaticVoice {
     const limits = current.limits
     const turn = snapshot.timeline.turns.get(current.turn)
     if (turn === undefined) return
+    if (current.silent) {
+      if (turn.status !== 'closed') return
+      const reason = turn.end?.data.reason.kind
+      const hasText = turn.steps.some(step => step.step >= current.minStep && step.data.get('assistant-step')?.blocks
+        .some(block => block.kind === 'text' && block.text.trim() !== ''))
+      current.finished = true
+      this.replies.set({ requestId: current.requestId, outcome: reason === 'completed' || (reason === 'max-tokens' && hasText) ? 'done' : 'failed' })
+      return
+    }
     for (const step of turn.steps) {
       if (step.step < current.minStep) continue
       const data = step.data.get('assistant-step')
@@ -239,7 +261,34 @@ export class AutomaticVoice {
   authorize(requestId: VoiceRequestId): void {
     if (!this.restricted || !this.state.getSnapshot().enabled) throw new Error('Voice output is not armed')
     this.requests.add(requestId)
+    if (!this.speaker) this.silentRequests.add(requestId)
     this.replies.set({ requestId, outcome: 'pending' })
+  }
+
+  /** @param enabled - allow playback from future companion submissions.
+   * @returns whether an active companion owned the speaker.
+   */
+  setCompanionSpeaker(enabled: boolean): boolean {
+    if (!this.companion || !this.state.getSnapshot().enabled) return false
+    this.speaker = enabled
+    if (enabled) return true
+    for (const request of this.requests) this.silentRequests.add(request)
+    const current = this.current
+    if (current !== undefined) current.silent = true
+    this.steps.clear()
+    this.player.stop('speaker-off')
+    const reply = this.replies.getSnapshot()
+    if (current?.finished && reply?.outcome === 'pending' && reply.requestId === current.requestId) {
+      this.replies.set({ requestId: current.requestId, outcome: 'done' })
+    }
+    return true
+  }
+
+  /** Whether a brief completion notice can use the speaker without replacing a reply. */
+  get canAnnounceCompletion(): boolean {
+    const mode = this.state.getSnapshot()
+    return !mode.busy && (!mode.enabled || this.companion && this.speaker)
+      && this.requests.size === 0 && this.player.state.getSnapshot().phase === 'idle'
   }
 
   private publishPlayback(): void {
@@ -255,7 +304,7 @@ export class AutomaticVoice {
    */
   async pause(requestId: VoiceRequestId, reason: VoicePauseReason): Promise<VoicePause | null> {
     const current = this.current
-    if (current?.requestId !== requestId || current.muted || !this.state.getSnapshot().enabled) return null
+    if (current?.requestId !== requestId || current.muted || current.silent || !this.state.getSnapshot().enabled) return null
     const hold = await this.player.pause(reason)
     return hold === null || this.current !== current ? null : { ...hold, requestId }
   }
@@ -266,6 +315,7 @@ export class AutomaticVoice {
    */
   async resume(pause: VoicePause): Promise<boolean> {
     if (this.current?.requestId !== pause.requestId) return false
+    if (this.current.silent && this.player.state.getSnapshot().batchId === pause.batchId) return true
     return this.player.resume(pause)
   }
 
@@ -276,6 +326,18 @@ export class AutomaticVoice {
   confirmStop(pause: VoicePause): boolean {
     if (this.current?.requestId !== pause.requestId || !this.player.confirmStop(pause)) return false
     this.mute()
+    return true
+  }
+
+  /** Stop the original playback queue after a confirmed interruption.
+   * @param requestId - native prompt owning the original reply.
+   * @param batchId - queue selected when the interruption began.
+   * @returns whether the selected queue was still active and stopped.
+   */
+  interruptReply(requestId: VoiceRequestId, batchId: VoicePlaybackId): boolean {
+    const playback = this.player.state.getSnapshot()
+    if (this.current?.requestId !== requestId || playback.batchId !== batchId || playback.outcome !== null) return false
+    this.mute(undefined, undefined, 'interruption')
     return true
   }
 
@@ -296,7 +358,7 @@ export class AutomaticVoice {
 
   private settlePlayback(): void {
     const current = this.current
-    if (!current || current.muted || !current.finished) return
+    if (!current || current.muted || current.silent || !current.finished) return
     const playback = this.player.state.getSnapshot()
     if (playback.outcome === 'done') this.replies.set({ requestId: current.requestId, outcome: 'done' })
   }
@@ -304,12 +366,14 @@ export class AutomaticVoice {
   /** Stop this reply without disabling future locally initiated replies.
    * @param notice - optional localized reason for a non-user stop.
    * @param diagnostic - sanitized failure observations retained with the notice.
+   * @param reason - action responsible for stopping the playback queue.
    */
-  mute(notice?: 'failed' | 'retried', diagnostic?: SpeechDiagnostic): void {
+  mute(notice?: 'failed' | 'retried', diagnostic?: SpeechDiagnostic,
+    reason: VoicePlaybackStop = notice === 'failed' ? 'playback-failed' : 'reply-cancelled'): void {
     const reply = this.replies.getSnapshot()
-    if (reply?.outcome === 'pending') this.replies.set({ ...reply, outcome: notice ?? 'stopped' })
     if (this.current !== undefined) this.current.muted = true
-    this.player.stop()
+    this.player.stop(reason)
+    if (reply?.outcome === 'pending') this.replies.set({ ...reply, outcome: notice ?? 'stopped', ...diagnostic && { diagnostic } })
     if (notice !== undefined) this.notice(notice, diagnostic)
   }
 
@@ -318,19 +382,25 @@ export class AutomaticVoice {
    */
   ensureSession(sessionId: SessionId): void {
     const current = this.state.getSnapshot().session
-    if (current !== null && current !== sessionId) this.disable()
+    if (!this.companion && current !== null && current !== sessionId) this.disable()
   }
 
-  /** Clear mode synchronously, then join owned audio cleanup at disposal. */
-  disable(): void {
+  /** Clear mode synchronously, then join owned audio cleanup at disposal.
+   * @param owner - scope cleanup to output still held by the companion.
+   * @param reason - action that ended the voice mode.
+   */
+  disable(owner?: 'companion', reason: VoicePlaybackStop = 'voice-ended'): void {
+    if (owner !== undefined && !this.companion) return
+    this.companion = false
+    this.speaker = true
     const reply = this.replies.getSnapshot()
-    if (reply?.outcome === 'pending') this.replies.set({ ...reply, outcome: 'stopped' })
     this.activation++
-    this.player.stop()
+    this.player.stop(reason)
+    if (reply?.outcome === 'pending') this.replies.set({ ...reply, outcome: 'stopped' })
     for (const off of this.observers.splice(0)) off()
-    this.requests.clear(); this.existing.clear(); this.steps.clear(); this.current = undefined
+    this.requests.clear(); this.silentRequests.clear(); this.existing.clear(); this.steps.clear(); this.current = undefined
     this.publishPlayback()
-    this.state.set({ ...this.state.getSnapshot(), session: null, enabled: false, busy: false })
+    this.state.set({ ...this.state.getSnapshot(), session: null, enabled: false, busy: false, companion: false })
     const generation = this.activation
     const release = this.player.release().catch((error: unknown) => {
       if (!this.disposed && generation === this.activation) this.notice('failed', speechDiagnostic(error, 'playback'))

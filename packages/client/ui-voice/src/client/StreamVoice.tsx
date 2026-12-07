@@ -28,14 +28,14 @@ export function StreamVoice(props: StreamVoiceProps) {
   const { sessionId, ensureStreamSession, t } = props
   const mode = props.useAutomaticVoice(value => value)
   const playback = props.useStreamPlayback(value => value)
-  const enabled = mode.enabled && mode.session === sessionId
+  const enabled = mode.enabled && mode.session === sessionId && !mode.companion
   const paused = playback.userPaused || playback.systemPaused
   const switching = playback.phase === 'pausing' || playback.phase === 'resuming'
   useEffect(() => { ensureStreamSession(sessionId) }, [sessionId, ensureStreamSession])
-  const label = t(!mode.available ? 'streamUnavailable' : enabled ? 'streamEnabled' : 'streamHint')
+  const label = t(mode.companion ? 'streamCompanion' : !mode.available ? 'streamUnavailable' : enabled ? 'streamEnabled' : 'streamHint')
   return <div className={css.streamControls}>
     <Tooltip label={label} side="top"><button type="button" className={css.streamToggle} data-voice-stream
-      aria-label={t('streamToggle')} aria-pressed={enabled} disabled={(!mode.available && !enabled) || mode.busy}
+      aria-label={t('streamToggle')} aria-pressed={enabled} disabled={(!mode.available && !enabled) || mode.busy || mode.companion}
       onClick={() => { props.toggleStream(sessionId) }}>
       <IconPlayOutlineRegular /><span>{t('streamToggle')}</span>
     </button></Tooltip>

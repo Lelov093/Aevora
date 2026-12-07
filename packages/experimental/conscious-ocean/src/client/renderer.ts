@@ -109,7 +109,7 @@ export interface OceanRendererHandle {
   readonly setMode: (mode: OceanSceneMode) => void
   /** @param eventSeq - selected recorded event, or undefined to show the full replay. */
   readonly setReplayEvent: (eventSeq: number | undefined) => void
-  /** @param sourceId - node to focus, or undefined to restore the world view. */
+  /** Move the camera while keeping the selected object. @param sourceId - Node to focus, or undefined to restore the world view. */
   readonly focus: (sourceId: CognitiveSourceId | undefined) => void
   /** Release GPU, DOM, listeners, and animation resources. */
   readonly dispose: () => void

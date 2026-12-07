@@ -4,15 +4,9 @@
     "rootDir": "src",
     "outDir": "lib/types"
   },
-  "include": [
-    "src"
-  ],
+  "include": ["src"],
   "references": [
-    {
-      "path": "../../../vendor/cordis"
-    },
-    {
-      "path": "../inspector/tsconfig.host.json"
-    }
+    { "path": "../../../vendor/cordis" },
+    { "path": "../inspector/tsconfig.host.json" }
   ]
 }

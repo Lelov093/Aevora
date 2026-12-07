@@ -1,6 +1,7 @@
 /** Stable data contracts for the optional Conscious Ocean capability. */
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { SessionId, SessionSeq, SessionSeqCursor } from '@deepseek-ai/dsh-session/types'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
@@ -34,6 +35,40 @@ export type ContextManifestId = Branded<'AevoraContextManifestId'>
 /** Brand a validated Context Manifest identity. */
 export function ContextManifestId(value: string): ContextManifestId {
   return value as ContextManifestId
+}
+
+/** Durable source metadata for a model-visible recalled Context Manifest message. */
+export type ConsciousOceanContextSource = {
+  readonly kind: 'conscious-ocean-context'
+  readonly manifestId: ContextManifestId
+  readonly traceId: ActivationTraceId
+  readonly fragmentIds: readonly string[]
+  readonly sourceRefs: readonly CognitiveSourceId[]
+} & Extract<ContextFormed, { form: 'recall' }>
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'conscious-ocean-context': ConsciousOceanContextSource
+  }
+}
+
+/** Diary paragraph and cited reply recorded for a recalled excerpt. */
+export interface DiaryRecallReference {
+  readonly sessionId: string
+  readonly pageId: string
+  readonly pageSeq: SessionSeq
+  readonly paragraph: number
+  readonly replySeq?: SessionSeq
+}
+
+/** UTF-16 offsets into the admitted text and the producer's historical source. */
+export interface RecallLocation {
+  readonly fragmentId: string
+  readonly sourceId: string
+  readonly revision: number
+  readonly start: number
+  readonly end: number
+  readonly diary?: DiaryRecallReference
 }
 
 /** A durable source reference supporting a Memory or cognitive node. */
@@ -102,6 +137,8 @@ export interface CognitiveRelation {
   readonly relationId: CognitiveSourceId
   readonly fromId: CognitiveSourceId
   readonly toId: CognitiveSourceId
+  /** Original Memory relation kind when the world groups it under a broader category. */
+  readonly memoryKind?: string
   readonly kind: 'supports' | 'related_to' | 'contradicts' | 'supersedes' | 'derived_from' | 'temporal_next' | 'depends_on'
   readonly evidence: readonly SourceEvidence[]
   readonly provenanceStatus: ProvenanceStatus

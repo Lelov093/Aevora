@@ -5,30 +5,19 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
-  "files": [
-    "src/index.ts",
-    "src/projection.ts",
-    "src/role-card.ts",
-    "src/types.ts"
-  ],
+  "files": ["src/companions.ts", "src/index.ts", "src/projection.ts", "src/role-card.ts", "src/types.ts"],
   "references": [
-    {
-      "path": "../../../vendor/cordis"
-    },
-    {
-      "path": "../../core/agent"
-    },
-    {
-      "path": "../../core/session"
-    },
-    {
-      "path": "../../session/session-projection"
-    },
-    {
-      "path": "../../settings/settings"
-    },
-    {
-      "path": "../../core/system-prompt"
-    }
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../api/session-controller/tsconfig.host.json" },
+    { "path": "../../boot/app-boot" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/session" },
+    { "path": "../memory/tsconfig.host.json" },
+    { "path": "../../session/session-persistence" },
+    { "path": "../../session/session-projection" },
+    { "path": "../../settings/settings" },
+    { "path": "../../storage/storage-domain" },
+    { "path": "../../util/brand" },
+    { "path": "../../core/system-prompt" }
   ]
 }

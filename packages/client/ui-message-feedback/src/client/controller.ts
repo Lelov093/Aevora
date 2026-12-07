@@ -14,6 +14,7 @@ import type { FeedbackRecord } from '@deepseek-ai/dsh-command-feedback/types'
 import type {
   MessageFeedbackItem,
   MessageFeedbackRating,
+  MessageFeedbackVersion,
 } from '@deepseek-ai/dsh-message-feedback/types'
 
 /** Load state of the one list read that seeds every per-message control. */
@@ -156,15 +157,18 @@ export class MessageFeedbackController implements HostObservable<MessageFeedback
    * @param messageId - target assistant message.
    * @param rating - desired judgment.
    * @param entry - explanation and category to store with the judgment.
+   * @param expectedVersion - rating version at the time the explanation was opened.
    * @returns the settled mutation result.
    */
   rate(
     messageId: MessageId,
     rating: MessageFeedbackRating,
     entry: FeedbackRecord = {},
+    expectedVersion?: MessageFeedbackVersion,
   ): Promise<MessageFeedbackActionResult> {
     return this.mutate(async () => {
       const observed = this.view.items.get(messageId)
+      if (expectedVersion !== undefined && observed?.version !== expectedVersion) return fail('version-conflict')
       return await this.putCommitted(messageId, rating, entry, observed)
     })
   }

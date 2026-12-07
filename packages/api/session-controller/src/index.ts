@@ -21,6 +21,7 @@ import {
   type ApiSessionAgentResult,
 } from './agent.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
+import type { ApprovedImageAdmission } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { SessionHistoryController } from './history.ts'
 import { SessionFileReferences } from './file-references.ts'
@@ -483,6 +484,17 @@ export class SessionController extends TypertRemoteService {
       ...(principal === undefined ? {} : { principal }),
     }
     return this.commands.prompt(request, source)
+  }
+
+  /**
+   * Admit one Host-approved stored image with the exact ordinary Session and model.
+   * @param requestId - stable local approval identity recorded by ordinary prompt admission.
+   * @param text - optional user-authored question accompanying the image.
+   * @param approval - live receiver, image and capture of the approved model selection.
+   * @returns acknowledgment after the ordinary Agent accepts one prompt.
+   */
+  promptApprovedImage(requestId: import('./types.ts').SessionRequestId, text: string, approval: ApprovedImageAdmission): Promise<SessionPromptValue> {
+    return this.commands.promptApprovedImage(requestId, text, approval)
   }
 
   /**

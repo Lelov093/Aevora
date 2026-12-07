@@ -33,6 +33,7 @@ import type { DeepSeekModelsValidationFailure } from './DeepSeekModelsEditor.tsx
 import { apiKeyFailure } from './apiKey.ts'
 import { EditorFooter } from './EditorFooter.tsx'
 import { ModelListEditor } from './ModelListEditor.tsx'
+import { rememberModelModalities } from './model-modalities.ts'
 import { validateReasoningEfforts } from './ModelReasoningEfforts.tsx'
 import type { ReasoningEffortsFailure } from './ModelReasoningEfforts.tsx'
 import { deriveKeyRef, protocolChoices, reasoningLevelChoices } from './store.ts'
@@ -530,6 +531,11 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                   catalogProvider={props.declared === true ? undefined : props.provider}
                   reasoningLevels={reasoningLevels}
                   defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
+                  onDetected={found => { setDraft(current => {
+                    const currentModels = modelDrafts(schema.getPath(current, ['models']))
+                    const next = rememberModelModalities(currentModels, found)
+                    return next === currentModels ? current : schema.setPath(current, ['models'], next)
+                  }) }}
                   probe={probe}
                   probeBlocked={keyFailure}
                   operations={operations}

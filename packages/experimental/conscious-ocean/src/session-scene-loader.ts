@@ -37,6 +37,7 @@ export function loadSessionSceneProjection(
   let state = consciousOceanSessionProjectionDefinition.init(header)
   const traces = new Map<string, TraceFold>()
   for (const event of ordered) {
+    if (event.seq <= state.observedSeq) continue
     state = consciousOceanSessionProjectionDefinition.apply(state, event)
     switch (event.type) {
       case 'cognition/trace-start':

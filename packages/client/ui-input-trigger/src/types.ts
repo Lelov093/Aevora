@@ -56,6 +56,8 @@ export interface InputTriggerCandidate {
    * findable by its command name).
    */
   readonly label?: string
+  /** Hide the identity alias for an item that has no typed invocation. */
+  readonly showAlias?: false
   readonly description?: string
   /** Reference glyph token, or an icon component from the shared icon set. */
   readonly icon?: InputTriggerCandidateIcon | ComponentType<IconProps>
@@ -113,6 +115,8 @@ export interface SubmitEnvelope {
 /** Candidate request passed to a source. The signal is superseded on query change / menu close. */
 export interface CandidateRequest {
   readonly query: string
+  /** The composer launcher opened this menu. */
+  readonly launcher?: true
   /** Whether the active @file token is an open quoted path. */
   readonly quoted?: boolean
   readonly position: TriggerPosition
@@ -124,6 +128,8 @@ export interface CandidateRequest {
 /** Everything a source receives on pick: candidate + session projection + the span snapshot for CAS. */
 export interface InputTriggerPick {
   readonly candidate: InputTriggerCandidate
+  /** The composer launcher opened the menu supplying this pick. */
+  readonly launcher?: true
   readonly session: ClientSessionContext
   readonly position: TriggerPosition
   readonly via: PickVia

@@ -68,7 +68,10 @@
     "lib/styles",
     "lib/types/**/*.d.ts"
   ],
-  "scripts": {},
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  },
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:~"
   }

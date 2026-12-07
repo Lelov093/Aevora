@@ -91,12 +91,8 @@ export abstract class AttachmentStore extends Service {
   abstract validateImage(input: SaveImageAttachment): Promise<void>
 
   /**
-   * Validate one ordered image batch before committing any member.
-   * Validation failures start no writes; storage failures return no partial
-   * references, although already published content-addressed objects may stay
-   * unreachable until a future retention policy collects them.
+   * Enforce deployment limits on an ordered image batch before decoding.
    * @param inputs - encoded images in their owning message order.
-   * @returns durable references in the exact input order.
    */
   protected validateImageBatch(inputs: readonly SaveImageAttachment[]): void {
     const limits = this.imageLimits
@@ -109,16 +105,26 @@ export abstract class AttachmentStore extends Service {
   }
 
   /**
-   * Validate and durably commit one ordered image batch.
+   * Validate and durably commit one ordered image batch. Failed or cancelled batches
+   * return no references. Objects already published may remain in the store.
    * @param inputs - encoded images in owning-message order.
+   * @param signal - optional cancellation checked before validation and between storage operations.
    * @returns durable normalized attachment references in the same order after every member succeeds.
+   * @throws the signal reason when the batch is cancelled.
    */
-  async saveImages(inputs: readonly SaveImageAttachment[]): Promise<readonly ImageAttachmentRef[]> {
+  async saveImages(inputs: readonly SaveImageAttachment[], signal?: AbortSignal): Promise<readonly ImageAttachmentRef[]> {
+    signal?.throwIfAborted()
     this.validateImageBatch(inputs)
-    for (const input of inputs) await this.validateImage(input)
+    for (const input of inputs) {
+      await this.validateImage(input)
+      signal?.throwIfAborted()
+    }
 
     const refs: ImageAttachmentRef[] = []
-    for (const input of inputs) refs.push(await this.saveImage(input))
+    for (const input of inputs) {
+      refs.push(await this.saveImage(input))
+      signal?.throwIfAborted()
+    }
     return refs
   }
 

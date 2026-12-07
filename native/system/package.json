@@ -6,9 +6,7 @@
   "license": "BSD-3-Clause",
   "packageManager": "pnpm@11.28.5",
   "scripts": {
-    "build": "pnpm build:ts",
-    "build:ts": "tsc -b",
-    "build:native": "tsx ./scripts/build.ts"
+    "build": "tsc -b"
   },
   "devDependencies": {
     "@deepseek-ai/node-addon-system": "workspace:~",

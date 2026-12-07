@@ -54,6 +54,24 @@ export const InputBar = memo(function InputBar({
   placeholder, accessory,
 }: InputBarProps) {
   const input = useInput(s => s)
+  const receipt = input?.messageReceipt
+  const observedReceipt = useRef({ sessionId, receipt })
+  const sendFeedback = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const previous = observedReceipt.current
+    observedReceipt.current = { sessionId, receipt }
+    const effect = sendFeedback.current
+    if (previous.sessionId !== sessionId || receipt === undefined || receipt === previous.receipt
+      || effect === null || document.body.dataset.dsTheme !== 'aevora') return
+    effect.setAttribute('data-active', '')
+    const timer = window.setTimeout(() => { effect.removeAttribute('data-active') }, 380)
+    return () => {
+      window.clearTimeout(timer)
+      effect.removeAttribute('data-active')
+      // Commit the removed animation before a second rapid receipt reuses this glyph.
+      void effect.offsetWidth
+    }
+  }, [receipt, sessionId])
   const notice = useNotices(s => s)
   const busyEnter = useBusyEnter(s => s)
   const stopKeys = useStopShortcut(keys => keys)
@@ -543,6 +561,9 @@ export const InputBar = memo(function InputBar({
               ? renderSlotChain('conversation.input.empty-action',
                 { enabled: allowEmptyAction, className: css.primary }, { fallback: primaryButton })
               : primaryButton}
+            <span ref={sendFeedback} className={css.sendFeedback} data-send-feedback aria-hidden="true">
+              <span /><span /><span />
+            </span>
           </div>
         </div>
       </div>

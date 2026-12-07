@@ -1,5 +1,6 @@
 /** Persisted fields for the Aevora Identity character card. */
 
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 
 /** Settings namespace owned by the Aevora Identity Host plugin. */
@@ -7,6 +8,28 @@ export const ROLE_CARD_NAMESPACE = 'aevora-identity'
 
 /** Session record carrying the active role-card snapshot captured for one Agent. */
 export const ROLE_CARD_SNAPSHOT_RECORD = 'plugin:aevora-identity/snapshot' as const
+
+/** Durable owner recorded when the Host establishes a companion chat. */
+export const COMPANION_CHAT_RECORD = 'plugin:aevora-identity/companion-chat' as const
+
+/** Stable role-card identity within one Aevora Profile. */
+export type CompanionPartnerId = Branded<'AevoraCompanionPartnerId'>
+
+/** The existing Settings document is the original companion in each Profile. */
+export const ORIGINAL_COMPANION_ID = brandString<CompanionPartnerId>('original')
+
+/** Validate companion identities at durable boundaries. */
+export const companionPartnerIdSchema = z.union([z.literal(ORIGINAL_COMPANION_ID), z.uuid()])
+  .transform(id => brandString<CompanionPartnerId>(id))
+
+/** Validate the Profile and partner that own a dedicated Session. */
+export const companionChatOwnerSchema = z.object({
+  profileKey: z.string().regex(/^[a-f0-9]{64}$/),
+  partnerId: companionPartnerIdSchema,
+}).strict().readonly()
+
+/** Persisted Profile and partner of a companion Session. */
+export type CompanionChatOwner = z.infer<typeof companionChatOwnerSchema>
 
 /** Role-card fields stored in the existing Host settings document. */
 export const roleCardValuesSchema = z.object({
@@ -61,6 +84,8 @@ declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {
     /** Active Aevora role-card values captured for a newly created Agent Session. */
     'plugin:aevora-identity/snapshot': RoleCardSessionSnapshot
+    /** Profile and partner confirmed when creating an independent companion chat. */
+    'plugin:aevora-identity/companion-chat': CompanionChatOwner
   }
 }
 

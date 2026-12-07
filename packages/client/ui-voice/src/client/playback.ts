@@ -12,7 +12,16 @@ export interface PlaybackState {
   diagnostic: SpeechDiagnostic | null
 }
 
-interface Operation { owner: string; abort: AbortController; audio: AudioContext; source?: AudioBufferSourceNode; usage?: SpeechDiagnostic['usage'] }
+interface CompletionNotice { readonly signal: AbortSignal; readonly resolve: () => void }
+interface Operation {
+  owner: string
+  abort: AbortController
+  audio: AudioContext
+  source?: AudioBufferSourceNode
+  gain?: GainNode
+  finishNotice?: () => void
+  usage?: SpeechDiagnostic['usage']
+}
 
 /** Owns synthesis cancellation, audio resources and late-result rejection. */
 export class VoicePlayback {
@@ -33,15 +42,26 @@ export class VoicePlayback {
    * @returns settlement after synthesis and playback admission.
    */
   read(session: SessionId, message: MessageId, text: string): Promise<void> {
-    const pending = this.run(session, message, text)
+    return this.track(this.run(`${session}/${message}`, text))
+  }
+
+  /** @param text - Brief companion announcement. @param signal - Its independent lifetime.
+   * @returns After the notice and its audio context have been released.
+   */
+  async announceCompletion(text: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || this.active !== undefined) return
+    const notice = Promise.withResolvers<void>()
+    await Promise.all([this.track(this.run('companion-completion', text, { signal, resolve: notice.resolve })), notice.promise])
+  }
+
+  private track(pending: Promise<void>): Promise<void> {
     this.pending.add(pending)
     void pending.finally(() => { this.pending.delete(pending) })
     return pending
   }
 
-  private async run(session: SessionId, message: MessageId, text: string): Promise<void> {
+  private async run(owner: string, text: string, notice?: CompletionNotice): Promise<void> {
     this.stop()
-    const owner = `${session}/${message}`
     let operation: Operation | undefined
     let stage: 'synthesis' | 'playback' = 'playback'
     try {
@@ -49,6 +69,12 @@ export class VoicePlayback {
       const audio = this.createAudio()
       operation = { owner, abort: new AbortController(), audio }
       this.active = operation
+      if (notice !== undefined) {
+        const cancel = (): void => { if (this.active === operation) this.stop() }
+        notice.signal.addEventListener('abort', cancel, { once: true })
+        operation.finishNotice = () => { notice.signal.removeEventListener('abort', cancel); notice.resolve() }
+        if (notice.signal.aborted) { cancel(); return }
+      }
       this.state.set({ owner, phase: 'synthesizing', failure: null, diagnostic: null })
       await audio.resume()
       if (this.active !== operation) return
@@ -62,16 +88,26 @@ export class VoicePlayback {
       const source = audio.createBufferSource()
       operation.source = source
       source.buffer = buffer
-      source.connect(audio.destination)
+      if (notice === undefined) {
+        source.connect(audio.destination)
+      } else {
+        const gain = audio.createGain()
+        gain.gain.value = 0.35
+        operation.gain = gain
+        source.connect(gain)
+        gain.connect(audio.destination)
+      }
       source.onended = () => { if (this.active === operation) this.stop() }
-      this.state.set({ owner, phase: 'playing', failure: null, diagnostic: null })
       source.start()
+      this.state.set({ owner, phase: 'playing', failure: null, diagnostic: null })
     } catch (error) {
       if (operation !== undefined && this.active !== operation) return
       this.stop()
       const diagnostic = speechDiagnostic(error, stage, operation?.usage)
-      this.state.set({ owner: null, phase: 'idle', failure: ++this.failureSequence, diagnostic })
+      if (notice === undefined) this.state.set({ owner: null, phase: 'idle', failure: ++this.failureSequence, diagnostic })
       this.report(diagnostic)
+    } finally {
+      if (operation === undefined) notice?.resolve()
     }
   }
 
@@ -85,12 +121,19 @@ export class VoicePlayback {
     this.active = undefined
     if (active) {
       active.abort.abort()
-      if (active.source) { active.source.onended = null; active.source.stop(); active.source.disconnect() }
+      if (active.source) {
+        active.source.onended = null
+        if (this.state.getSnapshot().phase === 'playing') active.source.stop()
+        active.source.disconnect()
+      }
+      active.gain?.disconnect()
       const closing = active.audio.close().catch((error: unknown) => {
         const diagnostic = speechDiagnostic(error, 'playback', active.usage)
-        this.state.set({ owner: null, phase: 'idle', failure: ++this.failureSequence, diagnostic })
+        if (this.active === undefined && active.finishNotice === undefined) {
+          this.state.set({ owner: null, phase: 'idle', failure: ++this.failureSequence, diagnostic })
+        }
         this.report(diagnostic)
-      })
+      }).finally(() => { active.finishNotice?.() })
       this.closing.add(closing)
       void closing.finally(() => { this.closing.delete(closing) })
     }

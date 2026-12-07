@@ -5,12 +5,40 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
-  "include": [
-    "src/index.ts"
-  ],
+  "include": ["src/context-terms.ts", "src/personal-sources.ts", "src/pet-binding.ts", "src/preference-feedback.ts", "src/memory-dream.ts", "src/qq-*.ts", "src/reading-activity*.ts", "src/reading-share.ts", "src/research-experience.ts", "src/tool-experience.ts", "src/work-method.ts", "src/companion-diary.ts", "src/diary-*.ts", "src/companion-draft-execution.ts", "src/companion-exploration.ts", "src/companion-grants.ts", "src/companion-message-context.ts", "src/companion-message-delivery.ts", "src/companion-message.ts", "src/companion-search-turn.ts", "src/douyin-browser.ts", "src/douyin-favorite.ts", "src/douyin-read.ts", "src/douyin-share-correction.ts", "src/douyin-share-record.ts", "src/index.ts", "src/key-frame-receipt.ts", "src/key-frame-retention.ts", "src/observation.ts", "src/observation-access.ts", "src/observation-sharing.ts", "src/text-companionship.ts", "src/window-observation.ts", "src/window-observation-context.ts"],
   "references": [
-    {
-      "path": "../../../vendor/cordis"
-    }
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../api/session-controller/tsconfig.host.json" },
+    { "path": "../../attachment/attachment" },
+    { "path": "../../boot/app-boot" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/agent-default-model" },
+    { "path": "../../core/scope" },
+    { "path": "../../core/session" },
+    { "path": "../../core/system-prompt" },
+    { "path": "../../core/tools" },
+    { "path": "../../deliverables/tool-present" },
+    { "path": "../../fs/fs" },
+    { "path": "../../interaction/commands" },
+    { "path": "../aevora-identity/tsconfig.host.json" },
+    { "path": "../aevora-web-observation" },
+    { "path": "../conscious-ocean/tsconfig.host.json" },
+    { "path": "../memory/tsconfig.host.json" },
+    { "path": "../speech-to-text" },
+    { "path": "../../web/web" },
+    { "path": "../../workspace/workspace" },
+    { "path": "../../credentials/credentials" },
+    { "path": "../../llm/llm" },
+    { "path": "../../schedule/schedule" },
+    { "path": "../../session/session-projection" },
+    { "path": "../../session/session-title" },
+    { "path": "../../session/working-directory" },
+    { "path": "../../skill/skill" },
+    { "path": "../../speech/text-to-speech" },
+    { "path": "../../settings/settings" },
+    { "path": "../../storage/storage-domain" },
+    { "path": "../../util/brand" },
+    { "path": "../../typert/protocol" },
+    { "path": "../../../vendor/schemastery" }
   ]
 }

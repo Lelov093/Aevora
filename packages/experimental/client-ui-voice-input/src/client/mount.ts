@@ -24,6 +24,7 @@ import { RecordingError } from './audio.ts'
 import { createRecognitionSettings, type RecognitionSettingsFace } from './recognition-settings.ts'
 import { RecognitionSettings, RecognitionToast } from './RecognitionSettings.tsx'
 import { ContinuousVoice } from './continuous.ts'
+import { CompanionVoice } from './companion.ts'
 import { createTurnSettings } from './turn-settings.ts'
 import { TurnSettings } from './TurnSettings.tsx'
 
@@ -37,20 +38,33 @@ function registerUi(ctx: Context): void {
   const voicePresence = createSnapshotStore<VoicePresenceState | null>(null)
   const chatRequests = new Map<SessionId, () => void>()
   let continuousContext: Context | undefined
-  ctx.inject(['voiceOutput', 'sessions', 'conversation', 'remote.voiceTurns'], (scope) => {
-    continuousContext = scope
-    scope.effect(() => async () => {
-      continuousContext = undefined
-      await Promise.all([...modes].map(mode => mode.dispose()))
-    })
-    scope.on('conversation/cancel-requested', (session) => { for (const mode of modes) if (mode.sessionId === session) mode.pause() })
-  })
+  let companion: CompanionVoice | undefined
+  const nativeBusy = (): boolean => modes.size > 0 || liveRecordings.size > 0 || recordings.size > 0
   const microphone = createMicrophoneDeviceStore()
   const readiness = observeReadiness(ctx)
+  const chatConsent = createChatConsent()
+  ctx.inject(['voiceOutput', 'sessions', 'conversation', 'remote.voiceTurns'], (scope) => {
+    const voice = new CompanionVoice(scope.voiceOutput, readiness.state, chatConsent, nativeBusy, scope.remote.voiceTurns,
+      (session, selected, input) => new ContinuousVoice(scope, session, microphone.getSnapshot().id,
+        selected.selection, selected.sampleRate, () => {}, input))
+    continuousContext = scope
+    companion = voice
+    scope.provide('voiceCompanion', voice)
+    scope.effect(() => async () => {
+      continuousContext = undefined
+      await Promise.all([voice.dispose(), ...[...modes].map(mode => mode.dispose())])
+      if (companion === voice) companion = undefined
+    })
+    scope.on('conversation/cancel-requested', (session) => {
+      voice.cancelSession(session)
+      for (const mode of modes) if (mode.sessionId === session) mode.pause()
+    })
+  })
   ctx.effect(() => readiness.dispose)
   ctx.effect(() => async () => { await Promise.all([...recordings].map(recording => recording.dispose())) })
   ctx.effect(() => async () => { await Promise.all([...liveRecordings].map(recording => recording.dispose())) })
   ctx.on('connection/reset', () => {
+    companion?.stop(false, 'failed')
     for (const mode of modes) mode.pause('failed')
     for (const recording of liveRecordings) recording.disconnect()
     for (const recording of recordings) void recording.dispose()
@@ -76,25 +90,25 @@ function registerUi(ctx: Context): void {
       chatRequests.set(sessionId, request)
       return () => { if (chatRequests.get(sessionId) === request) chatRequests.delete(sessionId) }
     },
-    chatConsent: createChatConsent(),
+    chatConsent,
     openSettings: () => { ctx.get('pluginNavigation')?.openBundle('@deepseek-ai/dsh-experimental-voice-input-bundle') },
     hooks: { speechReadiness: readiness.state, microphoneDevice: microphone, pluginNavigation },
     selectMicrophone: (device) => { microphone.set(device) },
     createRecording: () => {
-      if (modes.size > 0 || liveRecordings.size > 0 || recordings.size > 0) throw new RecordingError('interrupted')
+      if (nativeBusy() || companion?.occupied) throw new RecordingError('interrupted')
       const recording = new Recording(() => { recordings.delete(recording) }, microphone.getSnapshot().id)
       recordings.add(recording)
       return recording
     },
     createLive: (changed) => {
-      if (modes.size > 0 || recordings.size > 0 || liveRecordings.size > 0) throw new RecordingError('interrupted')
+      if (nativeBusy() || companion?.occupied) throw new RecordingError('interrupted')
       const operation = new LiveRecognition(ctx.remote.speech, microphone.getSnapshot().id, changed,
         () => { liveRecordings.delete(operation) })
       liveRecordings.add(operation)
       return operation
     },
     createContinuous: (session, selection, sampleRate) => {
-      if (!continuousContext || modes.size || recordings.size || liveRecordings.size) throw new RecordingError('interrupted')
+      if (!continuousContext || nativeBusy() || companion?.occupied) throw new RecordingError('interrupted')
       const mode = new ContinuousVoice(continuousContext, session, microphone.getSnapshot().id, selection, sampleRate,
         () => { modes.delete(mode) })
       modes.add(mode)

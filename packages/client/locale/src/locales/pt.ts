@@ -38,6 +38,8 @@ export const pt = {
   'aevora.pending': "Ainda não conectado",
   'aevora.account.title': "Conta Aevora",
   'aevora.account.pending': "As contas Aevora ainda não estão conectadas. Os recursos locais não exigem login. Configure modelos separadamente nas configurações.",
+  'aevora.companion.show': 'Mostrar companheiro',
+  'aevora.companion.unavailable': 'Não foi possível mostrar o companheiro. Tente novamente.',
   'aevora.feedback.title': "Comentários",
   'aevora.feedback.pending': "O canal de comentários Aevora ainda não está conectado.",
   'aevora.rating.title': "Avaliar resposta",

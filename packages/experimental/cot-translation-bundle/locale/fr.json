@@ -2,6 +2,6 @@
   "meta": {
     "title": "Traduction automatique du raisonnement",
     "description": "Traduction automatique d'un raisonnement élargi ; le texte source est envoyé au service sélectionné.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

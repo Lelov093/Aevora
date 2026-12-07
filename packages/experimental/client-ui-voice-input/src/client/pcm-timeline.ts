@@ -82,7 +82,7 @@ export class PcmTimeline {
       },
       checkpointAt: async (kind, timeout) => {
         if (this.active !== task) throw new PcmCaptureFailure('protocol')
-        if (kind === 'park') task.retaining = true
+        if (kind === 'checkpoint') task.retaining = true
         const absolute = await this.capture.checkpointAt(kind, timeout)
         if (kind === 'checkpoint') task.cutoff = absolute
         if (kind === 'resume') { task.retaining = false; task.retained.length = 0 }

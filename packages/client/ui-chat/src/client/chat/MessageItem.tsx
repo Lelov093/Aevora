@@ -1,9 +1,9 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
+import type { FactoryComponentPropsOf, PropsRenderSlots, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
 import type { UserTextFacts } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { JsonBlock, StateDot, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MarkdownText, JsonBlock, StateDot, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
@@ -12,6 +12,8 @@ import { CompactionItem } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import css from './MessageItem.module.css'
+import assistantCss from './AssistantMarkdown.module.css'
+import { markdownLabels } from '../markdown-labels.ts'
 
 const EMPTY_TEXT_FACTS: Readonly<Partial<UserTextFacts>> = {}
 
@@ -297,10 +299,25 @@ export function PendingSubmissionBubble({ submission, loadImage, renderFactorySl
   )
 }
 
+/** Render archived channel text with the desktop bubble, Markdown and copy controls. */
+export function HistoryMessage({ outgoing, text, time, sourceLabel, renderFactorySlot, loadImage, t }:
+  FactoryComponentPropsOf<'conversation.chat.history-message'>) {
+  const actions = <MessageIconActions text={text} time={time} sourceLabel={sourceLabel} clock={outgoing ? 'end' : 'start'} t={t} />
+  if (outgoing) return <div className={assistantCss.body}><MarkdownText text={text} labels={markdownLabels(t)} />{actions}</div>
+  return <UserStyleBubble content={[{ type: 'text', text }]} renderFactorySlot={renderFactorySlot} loadImage={loadImage}
+    interactive actions={() => actions} />
+}
+
+/** Render source contributions for a committed user message. */
+export function AttributedUserMessageNodeView(props: ChatNodeViewProps<'user'> & PropsRenderSlots<'conversation.chat.user-source'>) {
+  const id = props.node.data.messageId
+  return <UserMessageNodeView {...props} sourceLabel={id && props.renderSlot('conversation.chat.user-source', { messageId: id })} />
+}
+
 /** User and admitted-steering keyed Chat renderer. */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, renderFactorySlot, loadImage, t,
-}: ChatNodeViewProps<'user' | 'steering'>) {
+  node, renderFactorySlot, sourceLabel, loadImage, t,
+}: ChatNodeViewProps<'user' | 'steering'> & { sourceLabel?: ReactNode }) {
   const data = node.data
   return (
     <UserStyleBubble
@@ -315,6 +332,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
         <MessageIconActions
           text={text}
           time={data.time}
+          sourceLabel={sourceLabel}
           clock="start"
           className={css.actions}
           t={t}

@@ -5,12 +5,12 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
-import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import { ScheduleRuntime } from './runtime.ts'
-import { scheduleDomain } from './storage.ts'
+import { scheduleDomain, type ScheduleTask } from './storage.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
 import { resolveScheduleUpdate } from './update.ts'
 import {
@@ -19,9 +19,9 @@ import {
   scheduleTitle,
 } from './domain.ts'
 import type {
-  DeliveryRetentionBounds, ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult,
-  ScheduleDeleteRequest, ScheduleDeleteResult, ScheduleDeliveryHistoryRequest, ScheduleDeliveryHistoryResult,
-  ScheduleListRequest, ScheduleRecord, ScheduleUpdateRequest, ScheduleUpdateResult, SubagentSessionError,
+  DeliveryRetentionBounds, HostScheduleWake, HostScheduleWakeHandler, HostScheduleWakeState, ScheduleCatalogEntry,
+  ScheduleCreateRequest, ScheduleDeleteInactiveResult, ScheduleDeleteRequest, ScheduleDeleteResult, ScheduleDeliveryHistoryRequest,
+  ScheduleDeliveryHistoryResult, ScheduleListRequest, ScheduleRecord, ScheduleUpdateRequest, ScheduleUpdateResult, SubagentSessionError,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -120,6 +120,8 @@ export class ScheduleService extends TypertRemoteService {
   private readonly ready: Promise<Domain<typeof scheduleDomain>>
   private readonly initialized: PromiseLike<unknown>
   private chain: Promise<unknown> = Promise.resolve()
+  private hostTasks: KvTable<ScheduleRecord['id'], ScheduleTask> | undefined
+  private readonly wakeHandlers = new Map<string, HostScheduleWakeHandler>()
   private runtime: ScheduleRuntime | undefined
   private resolveWebAgent: ((sessionId: SessionId) => Promise<Agent>) | undefined
   private stopping = false
@@ -168,6 +170,7 @@ export class ScheduleService extends TypertRemoteService {
           this.stopping = true
           await this.runtime?.dispose()
           await this.chain // The chain contains failures after returning them to their callers.
+          this.hostTasks = undefined
           await domain.close()
         })
       } catch (error) {
@@ -176,6 +179,7 @@ export class ScheduleService extends TypertRemoteService {
         throw error
       }
       const tasks = domain.table('tasks')
+      this.hostTasks = tasks
       this.runtime = new ScheduleRuntime(ctx,
         () => [...tasks.entries()].map(([, task]) => task),
         work => this.serialize(work),
@@ -187,7 +191,7 @@ export class ScheduleService extends TypertRemoteService {
         (sessionId) => {
           if (this.resolveWebAgent === undefined) throw new Error('schedule: no Session activation provider')
           return this.resolveWebAgent(sessionId)
-        })
+        }, this.wakeHandlers)
       this.runtime.requestDrive()
       return cleanup
     })
@@ -276,13 +280,108 @@ export class ScheduleService extends TypertRemoteService {
     else if (request.weekly !== undefined) record = createWeeklyScheduleRecord(id, request.prompt, request.weekly, now, title)
     else if (request.cron !== undefined) record = createCronScheduleRecord(id, request.prompt, request.cron, now, title)
     else throw new ScheduleInputError('invalid_selector', 'Exactly one reminder selector is required.')
+    return this.storeNewTask(sessionId, record, signal)
+  }
+
+  /**
+   * Arm a one-shot Host callback after its owner commits the binding. A failed task write may leave an unarmed binding.
+   * @param sessionId - Session owning the task.
+   * @param target - Receiver, owner lookup key, display label and absolute due time.
+   * @param bind - Persist the assigned identity before arming. Must not call into Schedule's write queue.
+   * @returns The stored task. Host wakes never enter the Session inbox.
+   */
+  async createHostWake(sessionId: SessionId, target: {
+    receiver: string
+    reference: string
+    title: string
+    at: string
+  }, bind: (wake: HostScheduleWake) => Promise<void>): Promise<ScheduleRecord> {
+    const id = ScheduleId(`schedule-${randomUUID()}`)
+    const record = createAtScheduleRecord(id, target.title, target.at, Date.now(), target.title)
+    const { receiver, reference } = target
+    return this.storeNewTask(sessionId, record, undefined, { receiver, reference },
+      () => bind({ scheduleId: id, sessionId, scheduledAt: record.scheduledAt, reference }))
+  }
+
+  /**
+   * Register one owner of durable Host wakes and scan for overdue work.
+   * @param receiver - Stable key stored on tasks at creation.
+   * @param handle - Return a later target after persisting the owner's deferral, or resolve void to end the occurrence.
+   * Rejection retains the pending task. A deferral keeps the original identity and may be redelivered after a failed task write.
+   * @returns Disposer for the registration.
+   */
+  registerHostWake(receiver: string, handle: HostScheduleWakeHandler): () => void {
+    if (this.wakeHandlers.has(receiver)) throw new Error(`Duplicate Schedule wake receiver: ${receiver}`)
+    this.wakeHandlers.set(receiver, handle)
+    this.runtime?.requestDrive()
+    return () => {
+      if (this.wakeHandlers.get(receiver) === handle) this.wakeHandlers.delete(receiver)
+    }
+  }
+
+  /**
+   * Read a Host wake at the point of dispatch without activating the Session.
+   * @param wake - Original occurrence identity.
+   * @param receiver - Owner registered for the wake.
+   * @returns The committed state. A quarantined domain rejects reads until reopened.
+   */
+  getHostWakeState(wake: HostScheduleWake, receiver: string): HostScheduleWakeState {
+    if (this.hostTasks === undefined) return 'unavailable'
+    const match = this.matchHostWake(wake, receiver)
+    if (!match) return 'missing'
+    if (match.task.status === 'inactive') return 'ended'
+    return match.binding.suspended === true ? 'suspended' : 'armed'
+  }
+
+  /**
+   * Suspend or rearm a pending Host wake at its stored target. Resuming an overdue wake makes it eligible immediately.
+   * @param wake - Original occurrence identity.
+   * @param receiver - Owner registered for the wake.
+   * @param suspended - True removes the timer obligation while keeping the task pending.
+   * @param check - Verify owner approval synchronously before the write. Do not re-enter the Schedule queue.
+   * @returns The committed state, or a missing or ended task. Storage and approval failures reject.
+   */
+  async setHostWakeSuspended(
+    wake: HostScheduleWake, receiver: string, suspended: boolean, check: () => void,
+  ): Promise<Exclude<HostScheduleWakeState, 'unavailable'>> {
+    return this.serialize(async () => {
+      const tasks = (await this.getDomain()).table('tasks')
+      const match = this.matchHostWake(wake, receiver)
+      if (!match) return 'missing'
+      const { task, binding } = match
+      if (task.status === 'inactive') return 'ended'
+      check()
+      if ((binding.suspended === true) !== suspended) {
+        if (!suspended) {
+          const refusal = this.reminderTargetRefusal(wake.sessionId)
+          if (refusal !== undefined) throw new ScheduleInputError('subagent_session', refusal.message)
+        }
+        await tasks.put(wake.scheduleId, { ...task, hostWake: { ...binding, suspended } })
+        this.runtime?.requestDrive()
+        this.emitChanged()
+      }
+      return suspended ? 'suspended' : 'armed'
+    })
+  }
+
+  private matchHostWake(wake: HostScheduleWake, receiver: string) {
+    const task = this.hostTasks?.get(wake.scheduleId)
+    const binding = task?.hostWake
+    if (!task || !binding || binding.receiver !== receiver || binding.reference !== wake.reference
+      || task.sessionId !== wake.sessionId || (binding.occurrenceAt ?? task.record.scheduledAt) !== wake.scheduledAt) return
+    return { task, binding }
+  }
+
+  private storeNewTask(sessionId: SessionId, record: ScheduleRecord, signal?: AbortSignal,
+    hostWake?: { receiver: string; reference: string }, bind?: () => Promise<void>): Promise<ScheduleRecord> {
     return this.serialize(async () => {
       const refusal = this.reminderTargetRefusal(sessionId)
       if (refusal !== undefined) throw new ScheduleInputError('subagent_session', refusal.message)
       const domain = await this.getDomain()
       signal?.throwIfAborted()
-      await domain.table('tasks').put(id, {
-        sessionId, record, status: 'active', deliveryHistory: { records: [], earlierRecordsUnavailable: false },
+      if (bind) await bind()
+      await domain.table('tasks').put(record.id, {
+        ...(hostWake && { hostWake }), sessionId, record, status: 'active', deliveryHistory: { records: [], earlierRecordsUnavailable: false },
       })
       this.emitChanged()
       this.runtime?.requestDrive()
@@ -432,6 +531,7 @@ export class ScheduleService extends TypertRemoteService {
         return { id: request.id, updated: false, code: 'schedule_not_found' }
       }
       if (current.status === 'inactive') return { id: request.id, updated: false, code: 'schedule_ended' }
+      if (current.hostWake !== undefined) return { code: 'invalid_rule', message: 'The owning Host plugin manages this wake.' }
       const result = resolveScheduleUpdate(current.record, request.expected, request.change, Date.now(), request)
       if (!('record' in result) || !result.updated) return result
       await tasks.put(request.id, { ...current, record: result.record })

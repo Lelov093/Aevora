@@ -1,6 +1,6 @@
 /** Renderer-neutral world projection derived from the Host-owned Memory snapshot. */
 
-import type { MemoryItem, MemoryRelationKind } from '@deepseek-ai/dsh-experimental-memory'
+import type { MemoryItem, MemoryRelationKind } from '@deepseek-ai/dsh-experimental-memory/types'
 import { CognitiveSourceId } from './types.ts'
 import type { CognitiveRelation, CognitiveWorldSnapshot, SourceEvidence } from './types.ts'
 
@@ -14,6 +14,11 @@ interface MemoryNeighborhood {
 
 function memorySourceId(memoryId: MemoryItem['memoryId']): ReturnType<typeof CognitiveSourceId> {
   return CognitiveSourceId(`memory:${String(memoryId)}`)
+}
+
+/** @param owner - Memory record that owns the directed relation. @param id - Its local relation ID. @returns Stable edge ID in the cognitive world. */
+export function memoryRelationId(owner: MemoryItem['memoryId'], id: string) {
+  return CognitiveSourceId(`relation:${owner}:${id}`)
 }
 
 function evidenceOf(item: MemoryItem): readonly SourceEvidence[] {
@@ -83,10 +88,11 @@ export function buildMemoryCognitiveWorld(
     }
   })
   const relations = items.flatMap(item => (item.relations ?? []).map(relation => ({
-    relationId: CognitiveSourceId(`relation:${String(item.memoryId)}:${String(relation.relationId)}`),
+    relationId: memoryRelationId(item.memoryId, relation.relationId),
     fromId: memorySourceId(item.memoryId),
     toId: memorySourceId(relation.targetMemoryId),
     kind: relationKindOf(relation.kind),
+    memoryKind: relation.kind,
     evidence: relation.sourceEvidence.map(evidence => ({
       sourceKind: evidence.sourceKind,
       ...(evidence.sessionId === undefined ? {} : { sessionId: evidence.sessionId }),

@@ -144,9 +144,9 @@ export class FileUploads extends TypertRemoteService {
    * deployment's per-image and per-message byte limits, then validate,
    * normalize, and store the image the way prompt admission does, so a later
    * prompt cites it by receipt.
-   * Cancellation before storage begins stores nothing; a cancelled upload
-   * never receives a receipt, although an image whose storage already began
-   * stays in the content-addressed store.
+   * Cancellation or disposal of the receiving Agent before storage begins
+   * stores nothing. Neither issues a receipt, although an image whose
+   * storage already began can stay in the content-addressed store.
    * @param request - Session identity, ordered bytes, the declared media type that this deployment
    * must accept, cancellation, and optional display name.
    * @returns the staged receipt and durable normalized image reference.
@@ -173,6 +173,7 @@ export class FileUploads extends TypertRemoteService {
       const data = await readAtMost(request.data, Math.min(limits.maxImageBytes, limits.maxMessageImageBytes), request.signal)
       // readAtMost checks cancellation per chunk; an abort after the last chunk still stops here.
       request.signal?.throwIfAborted()
+      this.assertLiveAgent(agent)
       const refs = await this.ctx.attachments.saveImages([{
         data,
         mediaType,
@@ -253,13 +254,7 @@ export class FileUploads extends TypertRemoteService {
 
   /** Stage one stored upload under a new receipt for the Agent's exact Session. */
   private stage(agent: Agent, attachment: StagedAttachment): FileUploadReceiptId {
-    if (this.ctx.agents.get(agent.id) !== agent) {
-      throw new RemoteError(
-        'session/not-found',
-        `session "${agent.id}" was disposed before its file upload completed`,
-        { sessionId: agent.id },
-      )
-    }
+    this.assertLiveAgent(agent)
     let staged = this.stagedFiles.get(agent.session)
     if (staged === undefined) {
       staged = new Map()
@@ -268,6 +263,16 @@ export class FileUploads extends TypertRemoteService {
     const receiptId = randomUUID() as FileUploadReceiptId
     staged.set(receiptId, { attachment })
     return receiptId
+  }
+
+  private assertLiveAgent(agent: Agent): void {
+    if (this.ctx.agents.get(agent.id) !== agent) {
+      throw new RemoteError(
+        'session/not-found',
+        `session "${agent.id}" was disposed before its file upload completed`,
+        { sessionId: agent.id },
+      )
+    }
   }
 
   private async resolveAgent(sessionId: SessionId): Promise<Agent> {

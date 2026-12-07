@@ -2,6 +2,6 @@
   "meta": {
     "title": "Terminais persistentes",
     "description": "Mantenha os processos shell ativos durante as chamadas de ferramentas.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

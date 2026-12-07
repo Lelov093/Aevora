@@ -23,7 +23,7 @@ function bootThemeStyle(preference: ThemePreference): string {
     ? AZURE_BLOOM_TOKENS
     : preference === 'aevora' ? AEVORA_TOKENS : undefined
   if (tokens !== undefined) {
-    const background = preference === 'aevora' ? '#f4fbff' : '#f6fbff'
+    const background = tokens['--aevora-surface-reading'] ?? '#f6fbff'
     const serialized = Object.entries(tokens).map(([name, value]) => `${name}:${value}`).join(';')
     return `:root{color-scheme:light}body{background-color:${background};--dsh-boot-bg:${background}}body[data-ds-theme="${preference}"]{${serialized}}`
   }

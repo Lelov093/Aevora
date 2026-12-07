@@ -89,6 +89,6 @@ declare module '@deepseek-ai/dsh-session/types' {
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
-    'voice-turns/conversation-unavailable': { readonly reason: 'disabled' | 'changed' | 'busy' | 'limit' | 'failed' }
+    'voice-turns/conversation-unavailable': { readonly reason: 'disabled' | 'changed' | 'busy' | 'limit' | 'timeout' | 'failed' }
   }
 }

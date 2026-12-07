@@ -2,12 +2,14 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
+import { recallLimitsSchema, type RecallLimits } from './associative-recall.ts'
 import type { MemoryAccessibilityPolicy } from './activation.ts'
 import { installActivationTraceProducer } from './trace-producer.ts'
 
 /** Loader configuration for the explicit Trace Producer plugin. */
 export interface Config {
   readonly budgetTokens?: number
+  readonly recallLimits?: RecallLimits
   readonly minimumRecallability?: number
   readonly policyVersion?: string
   readonly compilerVersion?: string
@@ -25,6 +27,7 @@ const accessibilityPolicySchema = z.discriminatedUnion('kind', [
 ])
 
 const configSchema = z.object({
+  recallLimits: recallLimitsSchema.optional(),
   budgetTokens: z.number().int().nonnegative().optional(),
   minimumRecallability: z.number().min(0).max(1).optional(),
   policyVersion: z.string().min(1).optional(),
@@ -63,6 +66,7 @@ export function apply(ctx: Context, rawConfig: Config = {}): void {
     ...(config.minimumRecallability === undefined ? {} : { minimumRecallability: config.minimumRecallability }),
     ...(config.policyVersion === undefined ? {} : { policyVersion: config.policyVersion }),
     ...(config.compilerVersion === undefined ? {} : { compilerVersion: config.compilerVersion }),
+    ...(config.recallLimits && { recallLimits: config.recallLimits }),
     ...(accessibilityPolicy === undefined ? {} : { accessibilityPolicy }),
     now: Date.now,
     attachPreparedManifest: config.attachPreparedManifest,

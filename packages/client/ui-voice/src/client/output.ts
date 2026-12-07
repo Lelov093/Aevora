@@ -3,6 +3,7 @@ import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { SpeechDiagnostic } from './failure.ts'
 
 /** Ephemeral identity of one reply's audio queue. */
 export type VoicePlaybackId = Branded<'VoicePlaybackId'>
@@ -10,6 +11,9 @@ export type VoicePlaybackId = Branded<'VoicePlaybackId'>
 export type VoicePauseId = Branded<'VoicePauseId'>
 /** Independent owners cannot release each other's pause. */
 export type VoicePauseReason = 'user' | 'candidate'
+
+/** Origin of a local playback stop. */
+export type VoicePlaybackStop = 'voice-ended' | 'quiet' | 'speaker-off' | 'interruption' | 'reply-replaced' | 'reply-cancelled' | 'playback-failed'
 
 /** Local audio observations; neither clock estimates nor receipts prove hearing. */
 export interface VoicePlaybackState {
@@ -25,6 +29,7 @@ export interface VoicePlaybackState {
   readonly tasks: number
   readonly usage: { readonly inputTokens: number | null; readonly outputTokens: number | null; readonly characters: number | null }
   readonly outcome: 'done' | 'stopped' | null
+  readonly stopReason?: VoicePlaybackStop | undefined
 }
 
 /** Playback tied to the current native submission and latest spoken step attempt. */
@@ -50,6 +55,7 @@ export type VoiceRequestId = ReturnType<SessionFace['beginSubmission']>['request
 export interface VoiceReplyOutcome {
   readonly requestId: VoiceRequestId
   readonly outcome: 'pending' | 'done' | 'stopped' | 'failed' | 'retried'
+  readonly diagnostic?: SpeechDiagnostic | undefined
 }
 
 /** Injected control plane; implementation classes remain inside their owner. */
@@ -62,10 +68,22 @@ export interface VoiceOutput {
    */
   settleStop(): Promise<void>
   /** Prepare audio from a user gesture; unrelated prompts remain unauthorized.
-   * @param sessionId - foreground Session.
+   * @param sessionId - Session retained by the initiating surface.
+   * @param owner - companion when the Session is retained independently of the composer.
    * @returns after audio activation and view binding succeed.
    */
-  arm(sessionId: SessionId): Promise<void>
+  arm(sessionId: SessionId, owner?: 'companion'): Promise<void>
+  /** Change the companion speaker, keeping suppressed replies silent until they settle.
+   * @param enabled - permission to play future replies.
+   * @returns whether the companion still owned the output.
+   */
+  setCompanionSpeaker(enabled: boolean): boolean
+  /** Use an idle speaker for a brief, low-volume companion announcement.
+   * @param text - Text the companion owner has authorized for this announcement.
+   * @param signal - Lifetime of the announcement, including synthesis and playback.
+   * @returns When the announcement has settled, or immediately while other output owns the speaker.
+   */
+  announceCompletion(text: string, signal: AbortSignal): Promise<void>
   /** Authorize one upcoming native submission.
    * @param requestId - stable identity from beginSubmission.
    */
@@ -86,6 +104,15 @@ export interface VoiceOutput {
    * @returns whether the matching reply was stopped.
    */
   confirmStop(pause: VoicePause): boolean
-  /** Revoke automatic speech without cancelling the text Agent. */
-  stop(): void
+  /** Stop the reply that was playing when a confirmed interruption began.
+   * @param requestId - original native submission identity.
+   * @param batchId - matching playback queue.
+   * @returns whether that queue was still active and stopped.
+   */
+  interruptReply(requestId: VoiceRequestId, batchId: VoicePlaybackId): boolean
+  /** Revoke automatic speech without cancelling the text Agent.
+   * @param owner - scope cleanup to output still held by the companion.
+   * @param reason - action that ended the voice mode.
+   */
+  stop(owner?: 'companion', reason?: VoicePlaybackStop): void
 }

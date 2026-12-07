@@ -222,6 +222,20 @@ function exceedsConversionDepth(html: string): boolean {
   return false
 }
 
+const omittedHtml = '[HTML content omitted: unable to convert safely.]'
+
+/**
+ * Extract a bounded passage for a saved reading, using the same visible content as web_fetch.
+ * @param body - Successfully retrieved page body.
+ * @param maxInputChars - Maximum source characters to convert.
+ * @param maxExcerptChars - Maximum retained characters.
+ * @returns The visible passage, or an empty string if no readable passage survived.
+ */
+export function pageExcerpt(body: WebFetchBody, maxInputChars: number, maxExcerptChars: number): string {
+  const { text } = renderBody(body, maxInputChars)
+  return text === omittedHtml ? '' : text.trim().slice(0, maxExcerptChars).trimEnd()
+}
+
 interface RenderedBody {
   /** Converted text, or a fixed omission marker when conversion is unsafe. */
   text: string
@@ -244,14 +258,14 @@ function renderBody(body: WebFetchBody, maxInputChars: number): RenderedBody {
   const sourceTruncated = content.length !== body.content.length
   switch (body.kind) {
     case 'html':
-      if (exceedsConversionDepth(content)) return { text: '[HTML content omitted: unable to convert safely.]', sourceTruncated }
+      if (exceedsConversionDepth(content)) return { text: omittedHtml, sourceTruncated }
       try {
         return { text: turndown.turndown(content), sourceTruncated }
       } catch {
         // turndown's DOM walk recurses per element; malformed markup the lexical
         // guard cannot model can still throw RangeError. Provider errors remain
         // structured upstream; conversion failure returns no source markup.
-        return { text: '[HTML content omitted: unable to convert safely.]', sourceTruncated }
+        return { text: omittedHtml, sourceTruncated }
       }
     case 'text':
       return { text: content, sourceTruncated }
@@ -266,6 +280,8 @@ const TRUNCATION_FOOTER = '\n\n(Content truncated. Fetch a more specific URL or 
 
 /** A rendered fetch output: the model-facing text and its effective truncation. */
 interface RenderedFetch {
+  /** Non-whitespace page text survived conversion and the complete output cap. */
+  bodyVisible: boolean
   /** The complete bounded output — header, rendered body, and truncation footer. */
   text: string
   /**
@@ -331,9 +347,13 @@ function computeFetchOutput(result: WebFetchResult, maxOutputChars: number): Ren
   const prefix = `${header}${rendered.text}`
   const truncated = result.truncated || rendered.sourceTruncated || prefix.length > maxOutputChars
   const full = `${prefix}${truncated ? TRUNCATION_FOOTER : ''}`
-  if (full.length <= maxOutputChars) return { text: full, truncated }
-  if (maxOutputChars < TRUNCATION_FOOTER.length) return { text: full.slice(0, maxOutputChars), truncated }
-  return { text: `${prefix.slice(0, maxOutputChars - TRUNCATION_FOOTER.length)}${TRUNCATION_FOOTER}`, truncated }
+  const visiblePrefix = truncated && maxOutputChars >= TRUNCATION_FOOTER.length
+    ? prefix.slice(0, maxOutputChars - TRUNCATION_FOOTER.length)
+    : prefix.slice(0, maxOutputChars)
+  const bodyVisible = rendered.text !== omittedHtml && visiblePrefix.slice(header.length).trim().length > 0
+  const text = full.length <= maxOutputChars || maxOutputChars < TRUNCATION_FOOTER.length
+    ? full.slice(0, maxOutputChars) : visiblePrefix + TRUNCATION_FOOTER
+  return { text, truncated, bodyVisible }
 }
 
 /**
@@ -369,6 +389,8 @@ export function presentFetchCall(args: { url: string }): GenericCallView {
  * header line (see the web-result-card Agent Note).
  */
 export interface WebFetchMeta {
+  /** Whether the tool returned non-whitespace body text. Absent on older receipts. */
+  bodyVisible?: boolean
   /** The final URL after allowed redirects. */
   url: string
   /** HTTP status code of the fetched response. */
@@ -390,7 +412,8 @@ export interface WebFetchMeta {
  * @returns the URL, status code, and effective truncation flag.
  */
 export function fetchMetaFromValue(value: WebFetchResult, maxOutputChars: number): JsonValue {
-  return { url: value.url, statusCode: value.statusCode, truncated: renderFetchOutput(value, maxOutputChars).truncated }
+  const { truncated, bodyVisible } = renderFetchOutput(value, maxOutputChars)
+  return { url: value.url, statusCode: value.statusCode, truncated, bodyVisible }
 }
 
 /**
@@ -403,9 +426,9 @@ export function fetchMetaFromValue(value: WebFetchResult, maxOutputChars: number
  */
 export function fetchMetaFromResult(meta: unknown): WebFetchMeta | undefined {
   if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return undefined
-  const { url, statusCode, truncated } = meta as Record<string, unknown>
+  const { url, statusCode, truncated, bodyVisible } = meta as Record<string, unknown>
   if (typeof url !== 'string' || typeof statusCode !== 'number' || typeof truncated !== 'boolean') return undefined
-  return { url, statusCode, truncated }
+  return { url, statusCode, truncated, ...typeof bodyVisible === 'boolean' ? { bodyVisible } : {} }
 }
 
 /**

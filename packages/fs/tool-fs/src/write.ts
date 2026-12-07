@@ -63,10 +63,10 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
   ctx.systemPrompt.section({
     name: 'tool:write',
     order: ctx.systemPrompt.getSectionOrder('TOOL_WRITE'),
-    text: ({ scope }) => ctx.tools.get('write', scope) === undefined
+    text: ({ scope, toolSet }) => ctx.tools.get('write', scope, toolSet) === undefined
       ? ''
       : 'Read an existing file before overwriting it with write (the default fs-observation-policy requires it)'
-        + (ctx.tools.get('edit', scope) === undefined ? '' : ' and prefer edit for targeted changes')
+        + (ctx.tools.get('edit', scope, toolSet) === undefined ? '' : ' and prefer edit for targeted changes')
         + '.',
   })
 

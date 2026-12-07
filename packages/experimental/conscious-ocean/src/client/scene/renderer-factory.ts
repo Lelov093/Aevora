@@ -16,6 +16,8 @@ interface WorkspaceRendererOptions extends OceanRendererCreateOptions {
 export interface WorkspaceRenderer extends OceanRendererHandle {
   setDisplayProjection(projection: DisplayProjection): void
   selectObject(id: string | undefined, focus: boolean): void
+  /** Release WebGL in the 2D list and restore the camera when the map returns. */
+  setTwoDimensional(enabled: boolean): void
   reset(): void
   camera(): OceanCameraState
   setLowMotion(enabled: boolean): void
@@ -64,6 +66,7 @@ function createRenderer(options: WorkspaceRendererOptions): WorkspaceRenderer {
   let autoOrbit = true
   let fallback: HTMLDivElement | undefined
   let selectedId: string | undefined
+  let twoDimensional = false
   let paused = false
   let disposed = false
   let failed = false
@@ -131,6 +134,13 @@ function createRenderer(options: WorkspaceRendererOptions): WorkspaceRenderer {
     }
     if (projection === next) return
     projection = next
+    if (!twoDimensional) drawProjection(next)
+    sceneVersion++
+    renderFallback()
+    publish()
+  }
+
+  function drawProjection(next: DisplayProjection) {
     if (engine) engine.updateProjection(next)
     else if (!failed) {
       engine = createWorldScene({
@@ -155,12 +165,19 @@ function createRenderer(options: WorkspaceRendererOptions): WorkspaceRenderer {
       engine?.setLowMotion(lowMotion)
       engine?.setAutoOrbit(autoOrbit)
       engine?.setPaused(paused)
+      if (selectedId !== undefined) engine?.setSelection(selectedId, false, false)
     }
     engine?.setMode(mode)
     engine?.setEventSeq(replayEvent)
-    sceneVersion++
-    renderFallback()
-    publish()
+  }
+
+  function resetView() {
+    if (engine) engine.reset()
+    else if (twoDimensional) {
+      cameraState = options.initialCamera
+      explicitCamera = options.labelLayer === undefined
+      publish()
+    }
   }
 
   publish()
@@ -169,6 +186,17 @@ function createRenderer(options: WorkspaceRendererOptions): WorkspaceRenderer {
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
     setScene(scene) { setDisplayProjection(buildDisplayProjection(scene)) },
     setDisplayProjection,
+    setTwoDimensional(enabled) {
+      if (disposed || twoDimensional === enabled) return
+      twoDimensional = enabled
+      if (enabled && engine) {
+        cameraState = engine.getCamera()
+        explicitCamera = true
+        engine.dispose()
+        engine = undefined
+      } else if (!enabled && projection && !failed) drawProjection(projection)
+      publish()
+    },
     selectObject(id, focus) {
       selectedId = id
       engine?.setSelection(id, focus, false)
@@ -193,8 +221,8 @@ function createRenderer(options: WorkspaceRendererOptions): WorkspaceRenderer {
       publish()
     },
     resize(next) { viewport = next; engine?.resize(next); publish() },
-    focus(id) { if (id === undefined) engine?.reset(); else engine?.focus(id) },
-    reset() { engine?.reset() },
+    focus(id) { if (id === undefined) resetView(); else engine?.focus(id) },
+    reset: resetView,
     diagnostics: () => engine?.getDiagnostics(),
     dispose() {
       if (disposed) return

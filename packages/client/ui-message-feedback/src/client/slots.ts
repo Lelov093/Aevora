@@ -25,8 +25,10 @@ export interface MessageFeedbackInjected {
     /** The owning Session's feedback view, shared by every message control. */
     feedback: HostObservable<MessageFeedbackView>
   }
-  /** Load the Session's feedback once, on first interaction. */
+  /** Load the Session's feedback when its first reply controls mount. */
   ensure: () => Promise<MessageFeedbackActionResult>
+  /** Save a rating without a note. A different rating replaces the previous one. */
+  rate: (messageId: MessageId, rating: MessageFeedbackRating) => Promise<MessageFeedbackActionResult>
   /**
    * The committed item as this Session's controller last observed it.
    * @param messageId - target assistant message.

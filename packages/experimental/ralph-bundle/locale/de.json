@@ -2,6 +2,6 @@
   "meta": {
     "title": "Ralph-Loops",
     "description": "Führen Sie explizit angeforderte wiederholte Arbeiten mit neuen Agenten durch.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

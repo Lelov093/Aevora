@@ -36,6 +36,8 @@ import type { PluginPackageRef, PluginRowRef, PluginsSubject } from './slot-cont
 import type { ConfigPageForm } from './slot-contract.ts'
 import { UpdateDialog, VersionSection } from './versions.tsx'
 import { BundleDetailSection } from './BundleDetailSection.tsx'
+import { AevoraSwitchCard } from './AevoraSwitchCard.tsx'
+import aevoraCss from './AevoraSwitchCard.module.css'
 import css from './PluginManagerPage.module.css'
 
 /** Full component props assembled by the main slot renderer. */
@@ -295,7 +297,7 @@ function RowsSection({ rows, t, resolveText, toggle, configure }: {
           <ul className={css.rows}>
             {shown.map(({ row, title, description }) => (
               <li
-                key={row.rowId}
+                key={row.entryId ?? row.rowId}
                 className={css.row}
                 data-plugin-row={row.entryId ?? row.rowId}
                 {...row.phase === 'failed' ? { 'data-state': 'failed' } : row.enabled ? {} : { 'data-state': 'off' }}
@@ -1512,7 +1514,10 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   const ledger = props.useConfigLedger(snapshot => snapshot)
   // What is open; a package that leaves the list (uninstalled) drops back to the cards.
   const view = props.useStore(state => state.view), { setView, setTab } = props.actions
-  const tabs = props.usePluginTabs(snapshot => snapshot)
+  const contributedTabs = props.usePluginTabs(snapshot => snapshot)
+  const aevoraRows = state.aevoraRows ?? []
+  const tabs = aevoraRows.length && !contributedTabs.some(item => item.id === 'aevora')
+    ? [...contributedTabs, { id: 'aevora', label: 'Aevora' }] : contributedTabs
   const bundleDetails = props.useBundleDetails(snapshot => snapshot)
   const language = props.useLocale(snapshot => snapshot.active)
   const selectedTab = props.useStore(state => state.tab)
@@ -1573,6 +1578,10 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
     /* v8 ignore next -- a row without a live entry has its switch disabled */
     if (row.entryId !== undefined) props.setRowEnabled(row.entryId, enabled)
   }
+  const tabContent = () => renderSlot('plugins.tab', {
+    install: props.installFrom,
+    openPackage: (name) => { setTab(INSTALLED_TAB); setView({ kind: 'package', name, returnTab: tab }) },
+  }, { only: tab })
   const configure = (pkg: PackageView): RowConfigure => ({
     has: row => ledger.rows.has(rowConfigKey(pkg.name, row.rowId)),
     open: (row) => { setView({ kind: 'row', name: pkg.name, rowId: row.rowId, ...pkgOrigin }) },
@@ -1689,10 +1698,23 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
         {!onInstalled
           ? (
             <div role="tabpanel" id={`${tabsId}-${tab}-panel`} aria-labelledby={`${tabsId}-${tab}`} className={css.tabPanel}>
-              {renderSlot('plugins.tab', {
-                install: props.installFrom,
-                openPackage: (name) => { setTab(INSTALLED_TAB); setView({ kind: 'package', name, returnTab: tab }) },
-              }, { only: tab })}
+              {tab === 'aevora' ? <section className={aevoraCss.page}>
+                <header className={aevoraCss.heading}>
+                  <h2>{resolveText({ zh: 'Aevora 能力', en: 'Aevora capabilities' })}</h2>
+                  <p>{resolveText({ zh: '选择当前应用中启用的 Aevora 能力。', en: 'Choose which Aevora capabilities are active in this app.' })}</p>
+                </header>
+                <div className={aevoraCss.cards}>
+                  {tabContent()}
+                  {aevoraRows.map(row => {
+                    const { title, description } = rowText(row, resolveText)
+                    return <AevoraSwitchCard key={row.entryId ?? row.rowId} title={title} description={description}
+                      status={rowStateText(row, t)} dot={rowDotState(row)}>
+                      <RowSwitch row={row} title={title} t={t} busy={row.entryId !== undefined && state.busy.includes(rowKey(row.entryId))}
+                        onChange={enabled => setRowEnabled(row, enabled)} />
+                    </AevoraSwitchCard>
+                  })}
+                </div>
+              </section> : tabContent()}
             </div>
           )
           : null}

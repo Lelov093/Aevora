@@ -1,25 +1,43 @@
 /** Aevora's Session-scoped Temp-pre viewport and review controls. */
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ActivationTraceEvent, ActivationTraceStatus, CognitiveNode, CognitiveWorldSnapshot, ProvenanceStatus, SourceEvidence } from '../types.ts'
+import type { ActivationTraceStatus, CognitiveWorldSnapshot } from '../types.ts'
 import { CognitiveSourceId } from '../types.ts'
-import type { OceanSceneProjection } from '../scene-projection.ts'
+import { decisionSubjects, type OceanSceneProjection } from '../scene-projection.ts'
 import type { ConsciousOceanClientEventWindow } from './scene-source.ts'
-import { buildDisplayProjection, type DisplayProjection, type DisplaySource } from './display-projection.ts'
+import { buildDisplayProjection } from './display-projection.ts'
 import { buildDrilldownProjection, buildRecursiveIndex, type OceanDescriptor } from './recursive-view.ts'
 import { createThreeWebGL2RendererFactory, isWorkspaceRenderer, type WorkspaceRenderer } from './scene/renderer-factory.ts'
 import type { OceanCameraState, OceanRendererFactory, OceanRendererFailure, OceanRendererHandle, OceanRendererSnapshot, OceanSceneMode } from './renderer.ts'
-import { regionTokens } from './scene/visual-tokens.ts'
-import { sourceTypeLabel, stageLabels as stages, type ConsciousOceanKey } from './locales.ts'
+import { AreaDetails, SceneNavigation, navigationTitles } from './SceneNavigation.tsx'
+import { navigationAreas, type NavigationArea } from './scene-navigation.ts'
+import { type ConsciousOceanKey } from './locales.ts'
+import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
+import { RequestCards, readSentSnapshot, requestStamp, type InspectorRoute, type Message, type RequestRow } from './RequestCards.tsx'
+import { readReplayPosition, saveReplayPosition } from './replay-position.ts'
+import { stepFeedback } from './step-feedback.ts'
+import { attachedFragmentText, requestTimeline, sceneThroughStep, type PackingStep } from './request-timeline.ts'
+import { useRequestNavigation, type Cursor } from './use-request-navigation.ts'
+import { InspectorBreadcrumbs, readingTrail, sameReadingPage } from './InspectorBreadcrumbs.tsx'
+import { SourceReferences } from './SourceReferences.tsx'
+import { ObjectInspector } from './ObjectInspector.tsx'
+import { ReplayControls } from './ReplayControls.tsx'
+import { ReplayPositionCard } from './ReplayPositionCard.tsx'
+import { CanvasNavigation } from './CanvasNavigation.tsx'
+import { PackingCanvasGuide } from './PackingJourney.tsx'
+import { PackingCandidateDetails, PackingContributionDetails, PackingStage } from './PackingInspector.tsx'
+import { projectPackingJourney, type PackingCandidate, type PackingContribution } from './packing-journey.ts'
+import { activationStatus, canEnter, evidenceKeys, sceneIncludesObject, sourceStates } from './object-presentation.ts'
 import css from './OceanTab.module.css'
 
 /** Read faces bound to the Session selected by the right Sidebar. */
 export interface ConsciousOceanInjected {
   readonly rendererFactory?: OceanRendererFactory
   readonly sessionKey?: string
+  readonly loadHistory?: () => Promise<void>
   readonly scene?: OceanSceneProjection
   readonly hooks: {
     readonly scene: HostObservable<OceanSceneProjection | undefined>
@@ -36,27 +54,20 @@ const factoryDefault = createThreeWebGL2RendererFactory()
 const defaultCamera: OceanCameraState = { position: [1.794, 1.47, 7.027], target: [0, 0, 0], zoom: 1 }
 const defaultSettings = { particleDensity: 1, motionIntensity: 1 }
 const modes: readonly OceanSceneMode[] = ['galaxy', 'trace', 'context', 'replay']
-const activationStatus: Record<ActivationTraceStatus, ConsciousOceanKey> = {
-  forming: 'statusForming', prepared: 'statusPrepared', submitted: 'statusSubmitted', completed: 'statusCompleted',
-  failed: 'statusFailed', cancelled: 'statusCancelled', rejected_before_dispatch: 'statusRejected', unknown: 'statusUnknown',
-}
-const evidenceKeys: Record<ProvenanceStatus, ConsciousOceanKey> = {
-  observed: 'observed', derived: 'derived', estimated: 'estimated', simulated: 'simulated', unavailable: 'statusUnavailable',
-}
 const objectKeys: Record<OceanDescriptor['kind'], ConsciousOceanKey> = {
   'aggregation-core': 'aggregationCore', region: 'region', neighborhood: 'neighborhood', source: 'source',
   projection: 'projection', fragment: 'fragment', packet: 'sourcePacket',
 }
 
-interface Cursor { traceId: string; eventSeq: number }
 interface ParentView {
   enteredId: string
   camera: OceanCameraState | undefined
-  mode: OceanSceneMode
   selection: string | undefined
-  cursor: Cursor | undefined
 }
+type ReplayReturn = 'step' | 'request'
 interface WorkspaceProps {
+  sessionKey: string | undefined
+  loadHistory: (() => Promise<void>) | undefined
   t: Translate
   scene: OceanSceneProjection | undefined
   world: CognitiveWorldSnapshot | undefined
@@ -78,13 +89,9 @@ export function OceanTab(props: ConsciousOceanProps): ReactNode {
   const eventWindow = props.useEventWindow(value => value)
   const session = props.useProjection('consciousOcean/session')
   const { tab, sidebar } = props.useTabInfo()
-  return <OceanWorkspace key={props.sessionKey} t={props.t} scene={props.scene ?? scene} world={world} eventWindow={eventWindow}
+  return <OceanWorkspace key={props.sessionKey} sessionKey={props.sessionKey} loadHistory={props.loadHistory} t={props.t} scene={props.scene ?? scene} world={world} eventWindow={eventWindow}
     evidence={session?.activationEvidence} traceStatus={session?.latestTraceStatus} visible={tab.visible}
     fullscreen={sidebar.fullscreen} factory={props.rendererFactory ?? factoryDefault} />
-}
-
-function canEnter(record: OceanDescriptor | undefined): record is OceanDescriptor {
-  return record !== undefined && record.kind !== 'packet' && record.kind !== 'aggregation-core'
 }
 
 function modeKey(event: KeyboardEvent<HTMLButtonElement>, mode: OceanSceneMode, choose: (next: OceanSceneMode) => void) {
@@ -101,18 +108,29 @@ function modeKey(event: KeyboardEvent<HTMLButtonElement>, mode: OceanSceneMode, 
   tabList?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
 }
 
-function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, factory, evidence, traceStatus }: WorkspaceProps) {
+function singleInputFragment(input: Message | undefined) {
+  const source = input?.source
+  const ids = source?.kind === 'conscious-ocean-context' ? Reflect.get(source,'fragmentIds') : undefined
+  if (Array.isArray(ids) && ids.length === 1 && typeof ids[0] === 'string') return ids[0]
+}
+
+function OceanWorkspace({ t, scene: latest, sessionKey, loadHistory, world, eventWindow, visible, fullscreen, factory, evidence, traceStatus }: WorkspaceProps) {
   const uid = useId()
   const mount = useRef<HTMLDivElement>(null)
   const labels = useRef<HTMLDivElement>(null)
+  const directory = useRef<HTMLElement>(null)
   const inspector = useRef<HTMLElement>(null)
+  const readingBody = useRef<HTMLDivElement>(null)
+  const inspectorToggle = useRef<HTMLButtonElement>(null)
+  const focusAfterCollapse = useRef(false)
   const [renderer, setRenderer] = useState<OceanRendererHandle>()
   const [snapshot, setSnapshot] = useState<OceanRendererSnapshot>()
   const [failure, setFailure] = useState<OceanRendererFailure>()
   const [diagnostics, setDiagnostics] = useState<ReturnType<WorkspaceRenderer['diagnostics']>>()
-  const [mode, setMode] = useState<OceanSceneMode>('galaxy')
-  const [selection, setSelection] = useState<string>()
-  const [cursor, setCursor] = useState<Cursor>()
+  const [saved] = useState(() => readReplayPosition(sessionKey))
+  const [mode, setMode] = useState<OceanSceneMode>(saved?.mode ?? 'galaxy')
+  const [selection, setSelection] = useState<string | undefined>(saved?.selection)
+  const [cursor, setCursor] = useState<Cursor | undefined>(saved?.cursor)
   const [path, setPath] = useState<ParentView[]>([])
   const [twoD, setTwoD] = useState(false)
   const [showObjectLabels, setShowObjectLabels] = useState(true)
@@ -120,36 +138,88 @@ function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, fac
   const [orbit, setOrbit] = useState(true)
   const [playing, setPlaying] = useState(false)
   const [railOpen, setRailOpen] = useState(false)
-  const [inspectOpen, setInspectOpen] = useState(false)
+  const [inspectOpen, setInspectOpen] = useState<boolean | undefined>(saved ? true : undefined)
+  const [sentDisclosures, setSentDisclosures] = useState<{seq:SessionSeq; open:ReadonlySet<string>}>()
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState !== 'hidden')
+  const focusStep = useRef<PackingStep>()
   const requestedView = useRef<{ camera?: OceanCameraState; focus?: string }>()
 
+  const [page, setPage] = useState<InspectorRoute>(saved?.page ?? {kind:'object'})
+  const [pinned, setPinned] = useState<SessionSeq | undefined>(saved?.pinned)
+  useEffect(() => {
+    if (sessionKey) saveReplayPosition(sessionKey, {mode, page, pinned, cursor, selection})
+  }, [sessionKey, mode, page, pinned, cursor, selection])
+  const readingHistory = useRef<{ page: InspectorRoute; pinned: typeof pinned; selection: typeof selection; mode: typeof mode; path: typeof path; cursor: typeof cursor; scroll: number; focus: number; camera: OceanCameraState | undefined; readingOnly: boolean; replayReturn: ReplayReturn | undefined }[]>([])
+  const restore = useRef<{scroll:number;focus:number}>()
+  const request = useRequestNavigation({latest,eventWindow,sessionKey,pinned,cursor,page,selection,loadHistory})
+  const {rows,row,timeline,liveScene,mismatched,durable,events,point,current,shownEvent,visibleDecisions,call,messages,cutoff,uses,inputState,visibleInputs,hasTools,fixedOnly}=request
+  const sent = useMemo(()=>readSentSnapshot(call),[call])
+  const journey = useMemo(()=>row && timeline
+    ? projectPackingJourney(events,point,row.startSeq??timeline.trace.sessionWatermark,sent)
+    : undefined,[row,timeline,events,point,sent])
+  const pathByMessage = useMemo(()=>new Map(journey && [...journey.contributions.values()]
+    .flatMap(contribution=>contribution.positions.map(position=>[position,contribution] as const))),[journey])
+  const candidateAliases = useMemo(()=>{
+    const ids=new Set(timeline ? events.flatMap(step=>step.eventSeq<=(shownEvent??-1) && step.activation ? decisionSubjects(step.activation) : []) : [])
+    return new Map([...ids].map((id,i)=>[String(id),t('packingCandidate',{n:i+1})]))
+  },[events,shownEvent,t,timeline])
+  const preparing = row?.evidence==='packing'
+  const coreAction = row && t(preparing?'openPreparedContent':'expandRequestCore')
+  const historyComplete = eventWindow?.hasMore===false
+  const prepared = useMemo(() => page.kind==='sent' && preparing
+    ? events.filter(event=>event.eventSeq<=(shownEvent??-1))
+      .flatMap(event=>event.attached?.map(id=>attachedFragmentText(durable,event,id,historyComplete) ?? {}) ?? [])
+    : undefined,[durable,events,historyComplete,page.kind,preparing,shownEvent])
+  const scene = useMemo(() => world && timeline && point ? sceneThroughStep(world,timeline,point.eventSeq) : liveScene,
+    [world,timeline,point,liveScene])
+  const replaying = !!timeline && (pinned !== undefined || cursor !== undefined)
   const full = useMemo(() => {
     if (!scene || (world && world.worldVersion !== scene.worldVersion)) return undefined
-    return buildDisplayProjection(scene, world, t)
-  }, [scene, world, t])
+    const view = buildDisplayProjection(scene, world, t, replaying, coreAction)
+    if (candidateAliases.size) {
+      view.sources=view.sources.map(source=>{
+        const label=candidateAliases.get(source.id)
+        return label && source.label===source.id ? {...source,label} : source
+      })
+    }
+    if (point?.traceId === view.traceId) view.feedback = stepFeedback(point,view)
+    return view
+  }, [scene, world, t, point, replaying, coreAction,candidateAliases])
+  const feedback = full?.feedback
+  const areas = useMemo(()=>navigationAreas(world,full,visibleInputs,hasTools,t),[world,full,visibleInputs,hasTools,t])
+  const previous = readingHistory.current.at(-1)
+  const selectionPage = previous && (page.kind==='stage' && previous.readingOnly || page.kind==='sent-message') ? previous.page : page
+  const candidate = selectionPage.kind==='packing-candidate' ? journey?.candidates.find(item=>item.id===selectionPage.candidate) : undefined
+  const contribution = selectionPage.kind==='packing-contribution' ? journey?.contributions.get(selectionPage.contribution) : undefined
+  const contributionFragments = useMemo(()=>page.kind==='packing-contribution'
+    ? contribution?.attachments?.flatMap(step=>step.attached?.map(id=>attachedFragmentText(durable,step,id,historyComplete) ?? {}) ?? []) ?? []
+    : [],[page.kind,contribution,durable,historyComplete])
+  const selectedInput = 'index' in selectionPage && visibleInputs?.[selectionPage.index] ? selectionPage.index : undefined
+  const selectedArea = page.kind==='area' ? areas.find(a=>a.key===page.key) : undefined
+  const trail = readingTrail(page,t,page.kind === 'source' || page.kind === 'invocation' ? visibleInputs?.[page.index]?.sources?.[page.source] : undefined,selectedArea?.label,mode==='trace')
   const index = useMemo(() => full ? buildRecursiveIndex(full) : undefined, [full])
   const invalidDepth = path.findIndex(frame => !index?.descriptors.has(frame.enteredId))
   const validDepth = invalidDepth < 0 ? path.length : invalidDepth
   const viewRoot = path[validDepth - 1]?.enteredId
   const projection = useMemo(() => full && index && viewRoot ? buildDrilldownProjection(full, index, viewRoot) : full, [full, index, viewRoot])
   const localIndex = useMemo(() => projection ? buildRecursiveIndex(projection) : undefined, [projection])
-  const record = localIndex?.descriptors.get(selection ?? '') ?? localIndex?.descriptors.get(viewRoot ?? localIndex.rootId)
-  const events = full?.traceEvents
-  const current = cursor?.traceId === full?.traceId && events?.some(event => event.eventSeq === cursor?.eventSeq) ? cursor?.eventSeq : undefined
-  const shownEvent = current ?? events?.at(-1)?.eventSeq
-  const inspectedEvent = events?.find(event => event.eventSeq === shownEvent)
-  const inspectorEvent = mode === 'trace' || mode === 'replay' ? inspectedEvent : undefined
-  const traceId = scene?.aggregationCore.traceId
+  const selectedMessage = selectedInput === undefined ? undefined : visibleInputs?.[selectedInput]
+  const readingSource = selectionPage.kind === 'source' || selectionPage.kind === 'invocation' ? selectedMessage?.sources?.[selectionPage.source] : undefined
+  const inputTarget = selectionPage.kind === 'input' ? singleInputFragment(selectedMessage)
+    : readingSource?.status !== 'withheld' ? readingSource?.id : undefined
+  const selectedId = 'index' in selectionPage ? inputTarget : selection
+  const selectedObject = selectedId === undefined ? undefined : index?.descriptors.get(selectedId)
+  const record = selection === undefined ? localIndex?.descriptors.get(viewRoot ?? localIndex.rootId) : index?.descriptors.get(selection)
+  const inspectorEvent = mode === 'trace' || mode === 'replay' ? point?.activation : undefined
   const submissionConfirmed = useMemo(() => scene?.manifest?.status === 'submitted'
-    || events?.some(event => event.stage === 'activation.submitted') === true
-    || eventWindow?.entries.some(entry => entry.type === 'event'
-      && entry.event.type === 'cognition/request-submitted' && entry.event.data.traceId === traceId) === true,
-  [scene?.manifest?.status, events, eventWindow, traceId])
+    || events.some(e => (e.submitted !== undefined || e.activation?.stage === 'activation.submitted') && e.eventSeq <= (shownEvent ?? -1)),
+  [scene?.manifest?.status, events, shownEvent])
   const workspace = renderer && isWorkspaceRenderer(renderer) ? renderer : undefined
   const fallback = snapshot?.capabilities.backend === '2d-fallback' || snapshot?.capabilities.backend === 'unavailable'
   const showList = twoD || fallback
+  const canvasSelection = selectedObject && localIndex?.descriptors.has(selectedObject.id) &&
+    sceneIncludesObject(selectedObject,mode,!!viewRoot,shownEvent,showList) ? selectedObject.id : undefined
   const presentationActive = visible && documentVisible
   const sceneOpen = presentationActive && !showList && projection !== undefined
 
@@ -179,10 +249,10 @@ function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, fac
       reducedMotion,
       visualSettings: defaultSettings,
       initialCamera: defaultCamera,
-      onObjectSelect(id: string | undefined) { if (active) setSelection(id) },
+      onObjectSelect(id: string | undefined) { if (active) pickRef.current(id) },
       onEnterRequest(id: string) { if (active) enterRef.current(id) },
       callbacks: {
-        onSelect(id: string | undefined) { if (active) setSelection(id) },
+        onSelect(id: string | undefined) { if (active && (!owned || !isWorkspaceRenderer(owned))) pickRef.current(id) },
         onHover() {},
         onCameraChange() {},
         onFailure(value: OceanRendererFailure) { if (active) setFailure(value) },
@@ -215,29 +285,36 @@ function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, fac
   }, [factory, reducedMotion])
 
   useLayoutEffect(() => {
+    workspace?.setTwoDimensional(twoD)
     if (!renderer || !scene || !projection) return
-    if (!workspace) {
-      renderer.setScene(scene)
-      return
-    }
-    workspace.setDisplayProjection(projection)
-    const request = requestedView.current
-    requestedView.current = undefined
-    if (request?.camera) renderer.setCamera(request.camera)
-    if (request?.focus) workspace.selectObject(request.focus, true)
-  }, [renderer, workspace, scene, projection])
+    if (workspace) workspace.setDisplayProjection(projection)
+    else renderer.setScene(scene)
+  }, [renderer, workspace, scene, projection, twoD])
 
   useLayoutEffect(() => {
     renderer?.setMode(mode)
     renderer?.setReplayEvent(mode === 'replay' ? shownEvent : undefined)
-    workspace?.selectObject(record?.id, false)
+    workspace?.selectObject(canvasSelection, false)
+    if (!renderer || !projection) return
+    const request = requestedView.current
+    requestedView.current = undefined
+    if (request?.camera) renderer.setCamera(request.camera)
+    if (request?.focus) focusInViewport(request.focus)
+    if (focusStep.current && focusStep.current === point) {
+      const target = projection.feedback?.targets[0]
+      if (target && !request?.camera && !showList) workspace?.focus(CognitiveSourceId(target))
+      focusStep.current = undefined
+    }
+  }, [renderer, workspace, projection, point, mode, shownEvent, canvasSelection, showList])
+
+  useLayoutEffect(() => {
     workspace?.setLowMotion(lowMotion || reducedMotion)
     workspace?.setAutoOrbit(orbit && !lowMotion && !reducedMotion)
     renderer?.setPaused(!sceneOpen)
-  }, [renderer, workspace, mode, shownEvent, record?.id, lowMotion, reducedMotion, orbit, sceneOpen])
+  }, [renderer, workspace, lowMotion, reducedMotion, orbit, sceneOpen])
 
   useEffect(() => {
-    if (!workspace || !sceneOpen) return
+    if (!workspace || !sceneOpen) { setDiagnostics(undefined); return }
     const sample = () => { setDiagnostics(workspace.diagnostics()) }
     sample()
     const timer = window.setInterval(sample, 1000)
@@ -245,27 +322,17 @@ function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, fac
   }, [workspace, sceneOpen])
 
   useEffect(() => {
-    if (!playing || !presentationActive || mode !== 'replay' || !full || !events?.length) return
-    const traceId = full.traceId
-    const timer = window.setInterval(() => {
-      setCursor(previous => {
-        const position = previous?.traceId === traceId ? events.findIndex(event => event.eventSeq === previous.eventSeq) : -1
-        const next = events[(position + 1) % events.length]
-        return next ? { traceId, eventSeq: next.eventSeq } : undefined
-      })
-    }, 900)
-    return () => { window.clearInterval(timer) }
-  }, [playing, presentationActive, mode, full?.traceId, events])
-
-  useEffect(() => {
     if (invalidDepth >= 0 && full) setPath(previous => previous.slice(0, invalidDepth))
   }, [invalidDepth, full])
 
-  function select(id: string, focus = true) {
-    setSelection(id)
-    if (workspace) workspace.selectObject(id, focus)
-    else if (focus) renderer?.focus(CognitiveSourceId(id))
-  }
+  useLayoutEffect(() => {
+    const nav = directory.current?.querySelector<HTMLElement>('[data-directory-list]')
+    const active = railOpen && nav?.querySelector('button[aria-current="true"]')
+    if (!nav || !active) return
+    const viewport = nav.getBoundingClientRect(), item = active.getBoundingClientRect()
+    if (item.top < viewport.top) nav.scrollTop += item.top - viewport.top
+    else if (item.bottom > viewport.bottom) nav.scrollTop += item.bottom - viewport.bottom
+  }, [railOpen, mode])
 
   function backTo(depth: number) {
     const frame = path[depth]
@@ -273,26 +340,32 @@ function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, fac
     requestedView.current = frame.camera ? { camera: frame.camera } : {}
     setPath(path.slice(0, depth))
     setSelection(frame.selection)
-    setMode(frame.mode)
-    setCursor(frame.cursor)
-    setPlaying(false)
   }
 
   function enter(id: string) {
+    if (id === full?.aggregationCore.id && sessionKey) {
+      if (row) openRequestContent()
+      else openCurrentRequest()
+      setSelection(id)
+      return
+    }
     if (id === viewRoot) return
     const existing = path.findIndex(frame => frame.enteredId === id)
     if (existing >= 0 && existing < validDepth - 1) { backTo(existing + 1); return }
-    const next = localIndex?.descriptors.get(id)
+    const inView = localIndex?.descriptors.get(id)
+    const next = inView ?? index?.descriptors.get(id)
     if (!canEnter(next) || !index?.descriptors.has(id)) return
     if (id === index.descriptors.get(viewRoot ?? '')?.parentId) {
       backTo(validDepth - 1)
       return
     }
+    if (page.kind !== 'object') go({kind:'object'})
+    else setInspectOpen(true)
     requestedView.current = { focus: id }
     setPath(previous => {
       if (previous.some(frame => frame.enteredId === id)) return previous
-      return [...previous.slice(0, validDepth), {
-        enteredId: id, camera: workspace?.camera() ?? renderer?.getSnapshot().camera, mode, selection: record?.id, cursor,
+      return [...(inView ? previous.slice(0, validDepth) : []), {
+        enteredId: id, camera: workspace?.camera() ?? renderer?.getSnapshot().camera, selection,
       }]
     })
     setSelection(id)
@@ -303,58 +376,373 @@ function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, fac
   const enterRef = useRef(enter)
   useLayoutEffect(() => { enterRef.current = enter })
 
-  function reset() {
-    if (path.length > 0 && full) requestedView.current = { focus: full.aggregationCore.id }
-    setPath([])
-    setMode('galaxy')
-    setCursor(undefined)
-    setSelection(undefined)
+  function rememberPosition(readingOnly = false, replayReturn?: ReplayReturn, returnPage = page) {
+    const buttons = returnPage === page ? Array.from(inspector.current?.querySelectorAll('button') ?? []) : []
+    const scroll = returnPage === page ? readingBody.current?.scrollTop ?? 0 : 0
+    readingHistory.current.push({page:returnPage,pinned,selection,mode,path,cursor,camera:workspace?.camera(),readingOnly,replayReturn,
+      scroll,focus:buttons.indexOf(document.activeElement as HTMLButtonElement)})
+  }
+
+  function showInspector() {
+    setInspectOpen(true)
+    setRailOpen(false)
+  }
+
+  function closeInspector() {
+    focusAfterCollapse.current = true
+    setInspectOpen(false)
+  }
+
+  function go(next: InspectorRoute, replace = false, replayReturn?: ReplayReturn) {
+    if (!replace && (replayReturn || !sameReadingPage(page,next))) rememberPosition(false,replayReturn)
+    if ('index' in next && row && pinned === undefined) setPinned(row.seq)
+    if (next.kind === 'input') setSelection(singleInputFragment(visibleInputs?.[next.index]))
+    if (next.kind === 'source') {
+      const source = visibleInputs?.[next.index]?.sources?.[next.source]
+      setSelection(source && source.status !== 'withheld' && index?.descriptors.has(source.id) ? source.id : undefined)
+    }
+    setPage(next)
     setPlaying(false)
-    setTwoD(false)
-    setLowMotion(false)
-    setOrbit(true)
-    workspace?.reset()
+    showInspector()
+  }
+  function back() {
+    const entry = readingHistory.current.pop()
+    if (!entry) {
+      if (page.kind === 'invocation') setPage({kind:'source',index:page.index,source:page.source})
+      else if (page.kind === 'source') setPage({kind:'input',index:page.index})
+      else if (page.kind === 'input') setPage({kind:'inputs',offset:Math.floor(page.index / 8) * 8})
+      else if (page.kind === 'stage') setPage({kind:'steps'})
+      else if (page.kind==='packing-candidate' || page.kind==='packing-contribution') setPage({kind:'stage'})
+      else if (page.kind==='sent-message') setPage({kind:'sent'})
+      else if (page.kind === 'summary') setPage({kind:'catalogue'})
+      else if (page.kind === 'object' && row) openRequestContent(true)
+      else if (page.kind === 'area') setPage(page.sourceId ? {kind:'area',key:page.key} : {kind:'object'})
+      else if (page.kind === 'catalogue') setPage({kind:'object'})
+      else setPage({kind:'summary'})
+      return
+    }
+    restore.current = entry
+    setPage(entry.page)
+    if (entry.readingOnly) return
+    if (entry.camera) {
+      if (entry.cursor !== cursor || entry.pinned !== pinned || entry.path !== path) requestedView.current = {camera:entry.camera}
+      renderer?.setCamera(entry.camera)
+    }
+    setSelection(entry.selection)
+    setPath(entry.path)
+    if (entry.replayReturn) setCursor(entry.cursor)
+    if (entry.replayReturn === 'request') {
+      setPinned(entry.pinned)
+      setMode(entry.mode)
+    }
+    setPlaying(false)
+  }
+  function restoreAncestor(i: number) {
+    const target = trail[i]?.route
+    if (!target) return
+    const history = readingHistory.current
+    // A request switch is a return point of its own. Search only this visit's frames.
+    while (history.length) {
+      const entry = history.at(-1)!
+      if (entry.pinned !== pinned) break
+      if (sameReadingPage(entry.page,target)) { back(); return }
+      if (entry.readingOnly) break
+      if (trail.slice(0,i).some(c=>sameReadingPage(entry.page,c.route))) break
+      history.pop()
+    }
+    go(target,true)
+  }
+  function pick(id: string | undefined) {
+    if (id === undefined) return
+    if (row && id === full?.aggregationCore.id) {
+      openRequestContent()
+      setSelection(id)
+      return
+    }
+    if (mode==='trace'||mode==='replay') {
+      const item=journey?.candidates.find(value=>value.id===id)
+      if (item && candidateSource(item)) { openCandidate(item); return }
+      const recall=journey?.contributions.get('recall')
+      if (recall?.attachments?.some(step=>step.attached?.includes(id))) { openContribution(recall,id); return }
+    }
+    if (page.kind !== 'object') go({kind:'object'})
+    else {
+      showInspector()
+      if (id !== selection && page.referencesOpen) setPage({kind:'object'})
+    }
+    setSelection(id)
+  }
+  const pickRef=useRef(pick)
+  useLayoutEffect(()=>{pickRef.current=pick})
+  function chooseRequest(r: RequestRow, index?: number) {
+    let replace = false
+    if (index !== undefined && (page.kind === 'source' || page.kind === 'object') && page.referencesOpen) {
+      const history = readingHistory.current
+      const visit = history.findLastIndex(entry => entry.pinned === r.seq && entry.page.kind === 'input' && entry.page.index === index)
+      if (visit >= 0) { history.length = visit + 1; back(); return }
+      if (page.kind === 'source' && r.seq === row?.seq) {
+        // Sibling inputs in one request share a reading level.
+        while (history.at(-1)?.pinned === pinned && history.at(-1)?.page.kind === 'input') history.pop()
+        replace = true
+      }
+    }
+    go(index === undefined ? {kind:r.evidence==='owner-record'?'summary':'sent'} : {kind:'input',index},replace,'request')
+    setPinned(r.seq)
+    setPath([])
+    setSelection(undefined)
+    if (mode==='replay' && index===undefined) {
+      const last=requestTimeline(durable,r.traceId,r.evidence==='submission'?r.seq:undefined)?.steps.at(-1)
+      setCursor(last && {traceId:last.traceId,eventSeq:last.eventSeq})
+    } else if (r.seq !== row?.seq || index === undefined) setCursor(undefined)
+    if (index!==undefined) setMode('context')
+  }
+  function locate(id: string) {
+    if (!index?.descriptors.has(id)) return
+    pick(id)
+    focusCanvasObject(id,showList && selectedId!==id)
+  }
+  function resetCamera() {
+    if (workspace) workspace.reset()
+    else renderer?.setCamera(defaultCamera)
+    if (viewRoot) focusInViewport(viewRoot)
   }
 
   function chooseMode(next: OceanSceneMode) {
+    if (next===mode) return
     setMode(next)
-    if (next !== 'replay') setPlaying(false)
-    if (next === 'context' && projection?.contextFragments[0]) select(projection.contextFragments[0].id)
-  }
-
-  function selectEvent(event: NonNullable<typeof inspectedEvent>) {
-    setCursor({ traceId: event.traceId, eventSeq: event.eventSeq })
-    if (mode === 'galaxy') setMode('trace')
-  }
-
-  function reveal(id: string, nextMode: OceanSceneMode) {
-    setMode(nextMode)
     setPlaying(false)
-    if (!localIndex?.descriptors.has(id)) {
-      requestedView.current = { focus: id }
-      setPath([])
-      setSelection(id)
-    } else select(id)
+    if (next==='replay' && point && !cursor) {
+      if (row) setPinned(row.seq)
+      setCursor({traceId:point.traceId,eventSeq:point.eventSeq})
+    }
   }
 
-  const statusKey = traceStatus == null ? 'statusUnknown' : activationStatus[traceStatus]
+  function openArea(area:NavigationArea) {
+    go({kind:'area',key:area.key})
+    const region = area.regions.length===1 ? area.regions[0] : undefined
+    setSelection(region && index?.descriptors.has(region.id) ? region.id : undefined)
+  }
+
+  function openSource(id:string) {
+    if (index?.descriptors.has(id)) {locate(id); return}
+    const area=areas.find(a=>a.sources.some(s=>s.id===id))
+    if (area) go({kind:'area',key:area.key,sourceId:id})
+  }
+
+  function openInput(i:number, source?:number) {
+    if (!visibleInputs?.[i]) return
+    if (source===undefined && page.kind==='input' && page.index===i) { setInspectOpen(true); setRailOpen(false); return }
+    if (source===undefined && (page.kind==='source' || page.kind==='invocation') && page.index===i) {
+      restoreAncestor(trail.findIndex(c=>c.route.kind==='input'))
+      return
+    }
+    if (source!==undefined) {go({kind:'source',index:i,source}); return}
+    go({kind:'input',index:i})
+  }
+
+  function openCurrentRequest() {
+    const next = row ? 'summary' : 'steps'
+    if (page.kind !== next) go({kind:next})
+    else showInspector()
+  }
+
+  function openRequestContent(replace = false) {
+    if (!row) return
+    if (page.kind === 'sent') { showInspector(); return }
+    go({kind:'sent'},replace,pinned===undefined ? 'request' : undefined)
+    if (pinned===undefined) setPinned(row.seq)
+  }
+
+  function candidateSource(item: PackingCandidate) {
+    const record=index?.descriptors.get(item.id)
+    return item.state!=='denied' && record?.kind==='source' ? record : undefined
+  }
+
+  function candidateName(item: PackingCandidate) {
+    const label=candidateSource(item)?.item.label
+    return label!==t('packingCandidate',{n:item.ordinal}) && label!==item.id ? label : undefined
+  }
+
+  function openCandidate(item: PackingCandidate) {
+    go({kind:'packing-candidate',candidate:item.id},page.kind==='packing-candidate')
+    setSelection(candidateSource(item) ? item.id : undefined)
+  }
+
+  function openContribution(item: PackingContribution, fragmentId?: string) {
+    go({kind:'packing-contribution',contribution:item.kind},page.kind==='packing-contribution')
+    const fragment=fragmentId ?? item.attachments?.at(-1)?.attached?.[0]
+    setSelection(fragment && index?.descriptors.has(fragment) ? fragment : full?.aggregationCore.id)
+  }
+
+  function openSentMessage(position: number) {
+    if (!sent?.messages[position] || !row) return
+    if (page.kind==='sent-message' && page.position===position) { showInspector(); return }
+    if (previous?.page.kind==='sent-message' && previous.page.position===position && previous.pinned===pinned) {
+      back()
+      return
+    }
+    go({kind:'sent-message',position},false,pinned===undefined?'request':'step')
+    if (pinned===undefined) setPinned(row.seq)
+  }
+
+  function openMessagePath(position: number) {
+    const path=pathByMessage.get(position)
+    if (!path) return
+    if (page.kind==='sent-message' && previous && (candidate?.sentPositions.includes(position) || contribution?.kind===path.kind)) {
+      back()
+      return
+    }
+    openContribution(path)
+  }
+
+  function openContributionRequest(item: PackingContribution) {
+    if (item.tools && row) setSentDisclosures(previous=>({seq:row.seq,
+      open:new Set([...(previous?.seq===row.seq ? previous.open : []),'tools'])}))
+    openRequestContent()
+  }
+
+  function focusInViewport(id: string) {
+    if (showList) {
+      const button = Array.from(mount.current?.parentElement?.querySelectorAll<HTMLButtonElement>('[data-ocean-object-list] [data-object-id]') ?? [])
+        .find(el=>el.dataset.objectId===id)
+      button?.focus()
+    } else renderer?.focus(CognitiveSourceId(id))
+  }
+
+  function targetView(object: OceanDescriptor) {
+    if (localIndex?.descriptors.has(object.id) && sceneIncludesObject(object,mode,!!viewRoot,shownEvent,showList)) return {mode, root:viewRoot}
+    if (object.kind === 'packet' && !showList) {
+      const parent = index?.descriptors.get(object.parentId ?? '')
+      return canEnter(parent) ? {mode, root:parent.id} : undefined
+    }
+    const targetMode = sceneIncludesObject(object,mode,false,shownEvent,showList) ? mode : object.kind==='projection' ? 'trace' : 'context'
+    if (sceneIncludesObject(object,targetMode,false,shownEvent,showList)) return {mode:targetMode, root:undefined}
+  }
+
+  function focusCanvasObject(id: string, afterSelection = false) {
+    const object = index?.descriptors.get(id)
+    const target = object && targetView(object)
+    if (!target) return
+    if (target.mode === mode && target.root === viewRoot) {
+      if (afterSelection) requestedView.current = {focus:id}
+      else focusInViewport(id)
+      return
+    }
+    requestedView.current = {focus:id}
+    setMode(target.mode)
+    setPlaying(false)
+    if (target.root === viewRoot) return
+    const ancestor = path.findIndex(frame=>frame.enteredId===target.root)
+    if (ancestor >= 0) setPath(path.slice(0,ancestor+1))
+    else if (target.root) setPath([{
+      enteredId:target.root, camera:workspace?.camera() ?? renderer?.getSnapshot().camera, selection,
+    }])
+    else setPath([])
+  }
+
+  function openStepEvidence() {
+    if (page.kind !== 'stage') {
+      rememberPosition(true)
+      setPage({kind:'stage'})
+    } else inspector.current?.querySelector<HTMLElement>('h3')?.focus({preventScroll:true})
+    setInspectOpen(true)
+    setRailOpen(false)
+  }
+
+  function selectEvent(event: PackingStep, keepReading = false) {
+    if (event === point) { if (!keepReading) openStepEvidence(); return }
+    focusStep.current = event
+    if (keepReading) {
+      if (page.kind === 'sent' || page.kind === 'sent-message') {
+        const origin = readingHistory.current.at(-1)
+        if (!origin) rememberPosition(false,'step',{kind:'stage'})
+        else if (origin.replayReturn !== 'request') {
+          origin.cursor = cursor
+          origin.replayReturn = 'step'
+        }
+      }
+      setPlaying(false)
+    } else go({kind:'stage'},page.kind==='stage','step')
+    if (row && pinned === undefined) setPinned(row.seq)
+    setCursor({ traceId: event.traceId, eventSeq: event.eventSeq })
+    if (path.length) setPath([])
+  }
+
+  const statusKey = timeline && point ? activationStatus[point.status] : mismatched || pinned !== undefined || traceStatus == null ? 'statusUnknown' : activationStatus[traceStatus]
   const windowKey = eventWindow === undefined ? 'statusUnknown' : eventWindow.hasMore ? 'evidencePartial' : 'evidenceComplete'
   const loadKey = eventWindow === undefined || eventWindow.hasMore ? 'loading' : 'noTrace'
   const detailTier = diagnostics?.profile.tier
   const frameCount = diagnostics?.renderer.frame
-  const emptyModeText = mode === 'context' && projection?.contextFragments.length === 0 ? t('contextEmpty')
+  const emptyModeText = mode === 'context' && projection?.contextFragments.length === 0 && inputState!=='ready' ? t(inputState==='before'?'beforeDispatch':'contextEmpty')
     : events?.length === 0 && mode === 'replay' ? t('replayEmpty')
       : events?.length === 0 && mode === 'trace' ? t('traceEmpty') : undefined
   const list = useMemo(() => [...(localIndex?.descriptors.values() ?? [])].filter(item => {
-    if (item.kind === 'projection') return (mode !== 'galaxy' || projection?.recursiveView) && (mode !== 'replay' || item.item.eventSeq <= (shownEvent ?? -Infinity))
-    if (item.kind === 'fragment') return mode !== 'galaxy' && (mode !== 'replay' || (item.item.eventSeq !== undefined && item.item.eventSeq <= (shownEvent ?? -Infinity)))
-    return true
-  }), [localIndex, mode, projection?.recursiveView, shownEvent])
-  const visibleRecord = showList && record && !list.includes(record) ? undefined : record
+    if (!projection?.recursiveView && mode==='context' && !projection?.feedback?.targets.includes(item.id) && item.id!==canvasSelection &&
+      item.kind!=='aggregation-core' && item.kind!=='fragment') return false
+    return sceneIncludesObject(item,mode,!!projection?.recursiveView,shownEvent,true)
+  }), [localIndex, mode, projection, canvasSelection, shownEvent])
+  const readingIndex = 'index' in page ? page.index : page.kind === 'inputs' ? page.offset : page.kind==='sent-message' ? page.position : undefined
+  const readingSourceKey = 'source' in page ? page.source : page.kind === 'area' ? page.sourceId : page.kind==='packing-candidate'
+    ? page.candidate : page.kind==='packing-contribution' ? page.contribution : undefined
+  const readingViewKey = [page.kind, readingIndex, readingSourceKey, page.kind==='object'?record?.id:selectedArea?.key, row?.startSeq??row?.seq].join('/')
   useLayoutEffect(() => {
-    if (inspector.current) inspector.current.scrollTop = 0
-  }, [visibleRecord?.id])
-
+    const panel=inspector.current
+    if (!panel) return
+    const entry=restore.current; restore.current=undefined
+    if (entry && entry.focus >= 0) panel.querySelectorAll('button')[entry.focus]?.focus({preventScroll:true})
+    else if (page.kind!=='object' && !document.activeElement?.matches('[role="tab"]')) readingBody.current?.querySelector<HTMLElement>('h3')?.focus({preventScroll:true})
+    if (readingBody.current) readingBody.current.scrollTop=entry?.scroll ?? 0
+  }, [readingViewKey,page.kind,pinned])
+  useLayoutEffect(() => {
+    if (inspectOpen===false && focusAfterCollapse.current) {
+      focusAfterCollapse.current = false
+      inspectorToggle.current?.focus()
+    } else if (inspectOpen && document.activeElement===inspectorToggle.current) {
+      inspector.current?.querySelector<HTMLButtonElement>('[data-close-inspector]')?.focus()
+    }
+  }, [inspectOpen])
+  const sceneName=(id:string)=>index?.descriptors.get(id)?.item.label
+  const backLabel = page.kind === 'source' && (!previous || (previous.page.kind === 'input' && previous.page.index === page.index && previous.pinned === pinned))
+    ? t('returnInput',{n:page.index+1}) : page.kind === 'stage' && previous?.readingOnly ? t('returnToReading') : t('inspectBack')
+  const returnsToReplay = (page.kind==='sent-message' && previous?.replayReturn) || (page.kind==='sent' && previous?.replayReturn==='step')
+  const namedBack = returnsToReplay ? t('packingReturnStep')
+    : previous?.page.kind==='sent' || (page.kind==='object' && !previous && row)
+    ? t('backToReading',{label:t(preparing?'preparedContent':'requestContent')})
+    : previous?.page.kind==='catalogue' ? t('backToReading',{label:t('requestList')}) : backLabel
+  const references = (page.kind === 'source' || page.kind === 'object') && <SourceReferences
+    key={page.kind === 'source' ? 'input-references/'+page.index+'/'+page.source : 'object-references/'+selection}
+    open={!!page.referencesOpen} toggle={open=>setPage({...page,referencesOpen:open})}
+    uses={uses} index={selectedInput} row={row} t={t} choose={chooseRequest}/>
+  const knownTarget = feedback?.label === 'recallKnown' ? full?.sources.find(s=>s.id===feedback.edge?.toId)?.origin : undefined
+  const stepTargets = feedback?.targets.map(id=>{
+    const item=journey?.candidates.find(value=>value.id===id)
+    return item ? candidateName(item) ?? t('packingCandidate',{n:item.ordinal}) : sceneName(id)
+  }).filter((label): label is string => !!label) ?? []
+  const edgeLabels = feedback?.edge && [sceneName(feedback.edge.fromId), sceneName(feedback.edge.toId)]
+  const canvasPath = path.slice(0,validDepth).flatMap(({enteredId})=>{
+    const label = sceneName(enteredId)
+    return label ? [{id:enteredId,label}] : []
+  })
+  const activeRequest = row && {seq:row.seq,label:requestStamp(t,row)}
+  const directoryRequest = activeRequest && [row?.prompt?.preview,activeRequest.label].filter(Boolean).join(' · ')
+  const reading = row && {label:t(preparing?'openPreparedContent':'openRequestContent'),active:page.kind==='sent',open:()=>openRequestContent()}
+  const packing = journey && {journey,point,candidate,contribution,name:candidateName,chooseCandidate:openCandidate,chooseContribution:openContribution}
+  const messagePaths = pathByMessage.size ? {has:(position:number)=>pathByMessage.has(position),open:openMessagePath} : undefined
+  const sentSections = page.kind==='sent' && row ? {
+    open:sentDisclosures?.seq===row.seq ? sentDisclosures.open : new Set<string>(),
+    change:(key:string,open:boolean)=>setSentDisclosures(previous=>{
+      const next=new Set(previous?.seq===row.seq ? previous.open : undefined)
+      if (open) next.add(key)
+      else next.delete(key)
+      return {seq:row.seq,open:next}
+    })
+  } : undefined
+  const selectedView = selectedObject && targetView(selectedObject)
+  const locateLabel = selectedView && (selectedView.mode !== mode ? t('locateInScene',{scene:t(selectedView.mode)})
+    : selectedView.root !== viewRoot ? t(selectedView.root ? 'locateInLocalView' : 'locateInOverview') : t('focusCurrent'))
+  const selectedLabel = candidate ? {label:[t('packingCandidate',{n:candidate.ordinal}),candidateName(candidate)].filter(Boolean).join(' · '),locate:locateLabel}
+    : selectedObject && {label:selectedObject.item.label,locate:locateLabel}
+  const inspectorId = `${uid}-inspector`
   return <section className={css.surface} aria-label={t('tabTitle')} data-conscious-ocean-mode={mode}
     data-conscious-ocean-visual="temp-pre" data-fullscreen={fullscreen} data-conscious-ocean-trace={full?.traceId}
     data-conscious-ocean-renderer={snapshot?.capabilities.backend ?? 'pending'} data-conscious-ocean-failure={failure?.code}
@@ -375,22 +763,22 @@ function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, fac
           onClick={() => setShowObjectLabels(value => !value)}>{t('showObjectLabels')}</button>
         <button type="button" aria-pressed={orbit && !lowMotion && !reducedMotion} disabled={reducedMotion} onClick={() => { setOrbit(!orbit || lowMotion); setLowMotion(false) }}>{t('orbit')}</button>
         <button type="button" aria-pressed={showList} disabled={fallback} onClick={() => setTwoD(value => !value)}>{t(fallback ? 'fallback' : 'check2d')}</button>
-        <button type="button" onClick={() => validDepth > 0 ? backTo(validDepth - 1) : reset()}>{t(validDepth > 0 ? 'back' : 'backCore')}</button>
+        <button type="button" disabled={!full} onClick={() => full && focusCanvasObject(full.aggregationCore.id)}>{t('backCore')}</button>
         <button type="button" aria-pressed={lowMotion || reducedMotion} disabled={reducedMotion} onClick={() => setLowMotion(value => !value)}>{t('lowMotion')}</button>
-        <button type="button" onClick={reset}>{t('resetView')}</button>
+        <button type="button" disabled={showList || !full} onClick={resetCamera}>{t('resetView')}</button>
       </div>
     </header>
-    <div className={css.workspace}>
-      <nav className={css.rail} aria-label={t('rail')} data-expanded={railOpen}>
-        <h2>{t('regions')}</h2>
-        {projection?.regions.map(region => <button type="button" key={region.id} data-region-id={region.id} aria-pressed={record?.id === region.id}
-          style={{ '--region-color': region.colorToken ? regionTokens[region.colorToken] : '#e8fbff' } as CSSProperties}
-          onClick={() => select(region.id)} onDoubleClick={() => enter(region.id)}
-          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); enter(region.id) } }}>
-          <span className={css['rail-key']} />{region.label}
-        </button>)}
+    <div className={css.workspace} data-inspector-open={inspectOpen}>
+      <nav ref={directory} className={css.rail} aria-label={t(navigationTitles[mode])} data-expanded={railOpen} data-scene-nav={mode}>
+        <SceneNavigation key={mode+'/'+(row?.startSeq??row?.seq??'')} mode={mode} t={t} areas={areas} worldLoaded={!!world || !!full}
+          request={directoryRequest}
+          choose={sessionKey ? ()=>go({kind:'catalogue'}) : undefined} reading={reading} packing={packing}
+          messages={messages} inputs={inputState} fixedOnly={fixedOnly} events={mode==='trace' ? visibleDecisions : events} point={point}
+          selected={selectionPage.kind === 'area' ? selectionPage.sourceId ?? selectionPage.key : canvasSelection} selectedInput={selectedInput}
+          name={sceneName} area={openArea} enter={enter}
+          source={openSource} input={openInput} step={selectEvent}/>
       </nav>
-      <div className={css['space-shell']} id={`${uid}-scene`} role="tabpanel" aria-labelledby={`${uid}-${mode}`} data-conscious-ocean-viewport>
+      <div className={css['space-shell']} id={`${uid}-scene`} role="tabpanel" aria-labelledby={`${uid}-${mode}`} data-conscious-ocean-viewport data-has-replay-card={!!(row || point)}>
         <div className={css['scene-mount']} data-scene-state={projection ? 'ready' : 'empty'} ref={mount} hidden={showList || !projection} />
         <div className={css['label-layer']} id={`${uid}-labels`} ref={labels} data-ocean-label-layer hidden={!showObjectLabels || showList || !projection} />
         <div className={css['space-hud']}>
@@ -399,229 +787,94 @@ function OceanWorkspace({ t, scene, world, eventWindow, visible, fullscreen, fac
           <span>{t('window')} · <strong>{t(windowKey)}{eventWindow ? ` · ${eventWindow.entries.length}` : ''}</strong></span>
           {detailTier && <span>{t('lod')} · <strong>{t(detailTier)} · {t('observedNodes', { count: projection?.sources.length ?? 0 })} · {diagnostics?.renderer.calls} {t('drawCalls')}</strong></span>}
         </div>
-        <nav className={css['drilldown-bar']} aria-label={t('path')}>
-          <button className={css['drilldown-crumb']} type="button" aria-current={validDepth === 0 ? 'page' : undefined} onClick={() => backTo(0)}>{t('tabTitle')}</button>
-          {path.slice(0, validDepth).map((frame, depth) => {
-            const descriptor = index?.descriptors.get(frame.enteredId)
-            if (!descriptor) return null
-            return <span key={frame.enteredId} className={css.crumb}>
-              <span className={css['drilldown-separator']} aria-hidden="true">/</span>
-              <button className={css['drilldown-crumb']} type="button" aria-current={depth === validDepth - 1 ? 'page' : undefined}
-                onClick={() => backTo(depth + 1)}>{descriptor.item.label}</button>
-            </span>
-          })}
-        </nav>
-        <div className={css['compact-actions']}>
-          <button type="button" aria-expanded={railOpen} onClick={() => { setRailOpen(!railOpen); setInspectOpen(false) }}>{t('regions')}</button>
-          <button type="button" aria-expanded={inspectOpen} onClick={() => { setInspectOpen(!inspectOpen); setRailOpen(false) }}>{t('inspector')}</button>
+        <div className={css['canvas-navigation']}>
+          <CanvasNavigation t={t} path={canvasPath} request={activeRequest} selection={selectedLabel} selectionUnavailable={selectedId!==undefined}
+            openRequest={openCurrentRequest} locateSelection={()=>selectedObject && focusCanvasObject(selectedObject.id)} backTo={backTo}/>
+          <div className={css['compact-actions']}>
+            <button type="button" className={css['rail-toggle']} aria-expanded={railOpen} onClick={() => { setRailOpen(!railOpen); setInspectOpen(false) }}>{t(navigationTitles[mode])}{mode==='context' && selectedInput!==undefined && ' · '+t('inputNumber',{n:selectedInput+1})}</button>
+            <button type="button" ref={inspectorToggle} className={css['inspector-toggle']} aria-expanded={!!inspectOpen} aria-controls={inspectorId}
+              onClick={inspectOpen ? closeInspector : showInspector}>{t(inspectOpen?'inspector':'openInspector')}</button>
+          </div>
         </div>
-        {!projection && <div className={css.notice} role="status">{t(loadKey)}</div>}
+        {(row || point) && <ReplayPositionCard t={t} point={point} position={point ? events.indexOf(point)+1 : 0} total={events.length}
+          frozen={pinned!==undefined || !!cursor} targets={stepTargets} edge={edgeLabels} note={knownTarget && t(knownTarget)}
+          inspectorId={inspectorId} inspect={openStepEvidence}/>}
+        {packing && (mode==='trace'||mode==='replay'||candidate||contribution) && <PackingCanvasGuide t={t} controls={packing}/>}
+        {!projection && mode==='galaxy' && areas.some(a=>a.regions.length) ? <section className={css['world-directory']} aria-label={t('worldDirectory')}><h3>{t('worldDirectory')}</h3>
+          {areas.filter(a=>a.regions.length).map(a=><button type="button" key={a.key} onClick={()=>openArea(a)}>{a.label}<small>{t('mapSources',{n:a.sources.length})}</small></button>)}
+        </section> : !projection && <div className={css.notice} role="status">{t(mismatched?'attemptMismatch':pinned!==undefined && !row?.traceId?'independentMap':loadKey)}</div>}
         {failure && !fallback && <div className={css.notice} role="status">{t(failure.code === 'webgl2-unavailable' ? 'rendererUnavailable' : 'rendererFailed')}</div>}
         {projection && showList && <div className={css['two-d-view']} data-visible="true">
           <h2>{t(fallback ? 'fallback' : 'twoDTitle')}</h2>
           <div className={css['two-d-list']} data-ocean-object-list>
             {list.map(item => <button type="button" className={css['two-d-row']} key={item.id} data-object-id={item.id}
-              aria-label={item.item.label} aria-pressed={visibleRecord?.id === item.id} onClick={() => select(item.id, false)}
+              data-current-target={feedback?.targets.includes(item.id) || undefined} aria-label={item.item.label} aria-pressed={canvasSelection === item.id} onClick={() => pick(item.id)}
               onDoubleClick={() => enter(item.id)} onKeyDown={event => {
-                if (event.key === 'Enter' && canEnter(item)) { event.preventDefault(); enter(item.id) }
+                if (event.key === 'Enter' && (canEnter(item) || (item.kind === 'aggregation-core' && sessionKey))) { event.preventDefault(); enter(item.id) }
               }}>
-              <strong>{t(objectKeys[item.kind])}</strong><span>{item.item.label}</span>
-              <span>{item.parentId && index?.descriptors.get(item.parentId)?.item.label}</span><span>{t(evidenceKeys[item.item.evidence])}</span>
+              <strong>{t(objectKeys[item.kind])}</strong><span>{feedback?.targets.includes(item.id) && <b aria-hidden="true">{feedback.glyph} </b>}{item.item.label}</span>
+              <span>{item.parentId && index?.descriptors.get(item.parentId)?.item.label}</span><span>{item.kind === 'source' && item.item.origin && <>{t(item.item.origin)} · </>}{item.kind === 'source' && item.item.state !== 'idle' ? t(sourceStates[item.item.state]) : t(evidenceKeys[item.item.evidence])}</span>
             </button>)}
-            {events?.map(event => <button type="button" className={css['two-d-row']} key={event.eventSeq}
+            {(mode==='trace'||mode==='replay') && (mode==='trace' ? visibleDecisions : events).map((event,i) => <button type="button" className={css['two-d-row']} key={event.eventSeq}
               aria-pressed={event.eventSeq === shownEvent} onClick={() => selectEvent(event)}>
-              <strong>{t('event')} {event.eventSeq}</strong><span>{t(stages[event.stage])}</span>
-              <span>{event.sourceRefs.map(id => index?.descriptors.get(id)?.item.label).filter(label => label !== undefined).join(', ')}</span><span>{t('observed')}</span>
+              <strong>{mode==='replay' ? t('replayStep',{n:i+1}) : t('traceDecisions')}</strong><span>{t(event.label)}</span>
+              <span>{event.eventSeq <= (shownEvent ?? -1) && event.activation?.sourceRefs.map(sceneName).filter(Boolean).join(', ')}</span><span>{t(event.eventSeq <= (shownEvent ?? -1) ? 'observed' : 'afterCursor')}</span>
             </button>)}
           </div>
         </div>}
       </div>
-      <aside ref={inspector} className={css.inspector} aria-label={t('inspector')} data-expanded={inspectOpen}>
-        <h2>{t('inspector')}</h2>
-        {visibleRecord ? <Inspector key={visibleRecord.id} t={t} record={visibleRecord} projection={full} event={inspectorEvent}
-          submissionConfirmed={submissionConfirmed} enter={enter} reveal={reveal} /> : <>
-          <p className={css['inspector-copy']}>{t(projection ? 'statusUnavailable' : statusKey)}</p>
-          {inspectorEvent && <>
-            <p className={css['inspector-copy']}>{t(stages[inspectorEvent.stage])}</p>
-            <details className={css['inspector-disclosure']}>
-              <summary>{t('technicalDetails')}</summary>
-              <InspectorFacts t={t} facts={eventFacts(inspectorEvent)} />
-            </details>
-          </>}
-        </>}
-        {emptyModeText && <p className={css['inspector-copy']}>{emptyModeText}</p>}
+      <aside ref={inspector} id={inspectorId} className={css.inspector} aria-label={t('inspector')} data-expanded={inspectOpen} data-inspector-view={page.kind}
+        onKeyDown={event=>{if (event.key==='Escape' && !event.defaultPrevented) {event.stopPropagation(); closeInspector()}}}>
+        <div className={css['inspector-heading']} data-inspector-heading><div className={css['inspector-head']}>
+          <button type="button" className={css['heading-icon']} aria-label={namedBack} title={namedBack} disabled={!previous && page.kind==='object' && !row} onClick={back}>‹</button>
+          <h2>{t('inspector')}</h2>
+          {sessionKey && page.kind!=='catalogue' && <button type="button" className={css['history-action']} onClick={()=>go({kind:'catalogue'})}>{t('requestList')}</button>}
+          <button type="button" className={css['heading-icon']} data-close-inspector aria-label={t('closeInspector')} title={t('closeInspector')} onClick={closeInspector}>×</button>
+        </div>
+          <InspectorBreadcrumbs trail={trail} t={t} restore={restoreAncestor}/>
+        </div>
+        <div ref={readingBody} className={css['inspector-body-scroll']} data-inspector-body>
+          {request.needsHistory && <button type="button" className={css['request-entry']} disabled={request.historyStatus==='loading'} onClick={()=>void request.hydrate()}>
+            {t(request.historyStatus==='failed'?'retryLoad':request.historyStatus==='loading'?'loading':'earlier')}</button>}
+          <div key={readingViewKey} className={css['inspector-page']} data-inspector-content>
+            {page.kind==='area' ? selectedArea ? <AreaDetails t={t} area={selectedArea} worldLoaded={!!world || !!full}
+              sourceId={page.sourceId} openSource={openSource} openInput={openInput} settings={()=>go({kind:'settings'})}/> : <p>{t('areaUnlinked')}</p>
+              : page.kind==='stage' && packing && point ? <PackingStage t={t} point={point} prompt={row?.prompt?.preview} controls={packing}
+                name={sceneName} locate={locate} compiled={feedback?.label==='stageCompiled' ? feedback.targets : undefined} summary={openCurrentRequest}/>
+              : page.kind==='packing-candidate' ? candidate ? <PackingCandidateDetails t={t} candidate={candidate} name={candidateName(candidate)} point={point}
+                seek={step=>selectEvent(step,true)} read={openSentMessage}
+                locate={candidateSource(candidate)?()=>focusCanvasObject(candidate.id):undefined}/> : <p>{t('packingNoCurrentEvidence')}</p>
+              : page.kind==='packing-contribution' ? contribution ? <PackingContributionDetails t={t} contribution={contribution} fragments={contributionFragments}
+                seek={step=>selectEvent(step,true)} read={openSentMessage} full={()=>openContributionRequest(contribution)}/> : <p>{t('packingNoCurrentEvidence')}</p>
+              : page.kind!=='object' ? <RequestCards t={t} page={page} go={go} rows={rows} row={row} call={call} messages={messages}
+                steps={page.kind==='decisions' ? visibleDecisions : events} point={point} references={references} compiled={feedback?.label==='stageCompiled' ? feedback.targets : undefined}
+                choose={chooseRequest} selectStep={selectEvent} name={sceneName} locate={locate} locateSource={focusCanvasObject} cutoff={cutoff}
+                prepared={prepared} sentSections={sentSections} messagePaths={messagePaths}/>
+                : <ObjectInspector t={t} references={references} visibleRecord={record} full={full} inspectorEvent={inspectorEvent} submissionConfirmed={submissionConfirmed}
+                  sessionKey={sessionKey} request={request} historyComplete={historyComplete} go={go} locate={locate} enter={enter}
+                  selectEvent={selectEvent} sceneName={sceneName} statusKey={statusKey} emptyModeText={emptyModeText}/>}
+          </div>
+        </div>
       </aside>
     </div>
-    <footer className={css['bottom-bar']}>
-      <div className={css['bottom-actions']}>
-        <button type="button" aria-pressed={playing} disabled={!events?.length} onClick={() => {
-          if (!playing && current === undefined) setCursor(undefined)
+    <ReplayControls t={t} events={events} point={point} playing={playing} active={presentationActive && mode==='replay'} frozen={pinned!==undefined || !!cursor}
+      traceId={full?.traceId} statusKey={statusKey} selectEvent={selectEvent} setPlaying={setPlaying} setCursor={setCursor}
+      toggle={()=>{
+          if (!playing) {
+            if (row && pinned===undefined) setPinned(row.seq)
+            go({kind:'stage'}, page.kind==='stage','step')
+            const first = events[0]
+            if (first && (current===undefined || current===events.at(-1)?.eventSeq)) setCursor({traceId:first.traceId,eventSeq:first.eventSeq})
+          }
           setMode('replay')
           setPlaying(!playing)
-        }}>{t(playing ? 'pause' : 'play')}</button>
-        <button type="button" onClick={() => chooseMode('replay')}>{t('replay')}</button>
-      </div>
-      <div className={css['timeline-scroll']}>
-        <div className={css.timeline} style={{ '--event-count': Math.max(1, events?.length ?? 0) } as CSSProperties} aria-label={t('timeline')}>
-          {events?.map(event => <div key={event.eventSeq} className={css['timeline-step']}
-            data-state={event.eventSeq === shownEvent ? 'current' : event.eventSeq < (shownEvent ?? -Infinity) ? 'done' : 'future'}>
-            <button type="button" aria-label={`${t(stages[event.stage])} · ${event.eventSeq}`} aria-current={event.eventSeq === shownEvent ? 'step' : undefined}
-              data-event-seq={event.eventSeq} title={t(stages[event.stage])} onClick={() => selectEvent(event)}>{event.eventSeq}</button>
-            <span>{t(stages[event.stage])}</span>
-          </div>)}
-        </div>
-      </div>
-      <span className={css['bottom-status']}>{t(statusKey)}</span>
-    </footer>
+      }} follow={()=>{
+          go({kind:'stage'},false,'request')
+          setPinned(undefined)
+          setCursor(undefined)
+          setSelection(undefined)
+          setPath([])
+          setMode('trace')
+      }}/>
   </section>
-}
-
-type InspectorFact = readonly [ConsciousOceanKey, string | number | undefined]
-
-const sourceKinds: Record<SourceEvidence['sourceKind'], ConsciousOceanKey> = {
-  'user-confirmation': 'sourceUserConfirmation', 'session-event': 'sourceSessionEvent', external: 'sourceExternal', unknown: 'sourceUnknown',
-}
-const sourceStates: Record<DisplaySource['state'], ConsciousOceanKey> = {
-  active: 'nodeActive', selected: 'nodeSelected', omitted: 'nodeOmitted', idle: 'nodeIdle',
-}
-
-function memoryStatus(detail: CognitiveNode | undefined): ConsciousOceanKey | undefined {
-  if (detail?.deletionState === 'deleted') return 'memoryDeleted'
-  if (detail?.deletionState === 'delete_pending') return 'memoryDeletionPending'
-  if (detail?.recallState === 'forgotten') return 'recallDisabled'
-  if (detail?.validityState === 'superseded') return 'memorySuperseded'
-  if (detail?.validityState === 'expired') return 'memoryExpired'
-  if (detail?.admissionState === 'candidate') return 'memoryPending'
-  if (detail?.admissionState === 'rejected') return 'memoryRejected'
-  if (detail?.admissionState === 'accepted') return 'memoryStored'
-  return undefined
-}
-
-function eventFacts(event: ActivationTraceEvent): InspectorFact[] {
-  return [['event', event.eventSeq], ['activation', event.stage], ['sourceId', event.sourceRefs.join(', ')], ['provenance', event.reasonCode]]
-}
-
-function InspectorFacts({ t, facts }: { t: Translate; facts: readonly InspectorFact[] }) {
-  return <dl className={css.facts}>
-    {facts.filter(([, value]) => value !== undefined && value !== '').map(([key, value]) => <div key={key}>
-      <dt>{t(key)}</dt><dd>{value}</dd>
-    </div>)}
-  </dl>
-}
-
-function Inspector({ t, record, projection, event, submissionConfirmed, enter, reveal }: {
-  t: Translate
-  record: OceanDescriptor
-  projection: DisplayProjection | undefined
-  event: ActivationTraceEvent | undefined
-  submissionConfirmed: boolean
-  enter: (id: string) => void
-  reveal: (id: string, mode: OceanSceneMode) => void
-}) {
-  const facts: InspectorFact[] = [['objectId', record.id], ['provenance', record.item.evidence]]
-  const statuses: string[] = []
-  const manifests = record.kind === 'aggregation-core' ? projection?.contextFragments ?? [] : []
-  let heading = record.item.label
-  let summary: string | undefined
-  let evidence: readonly SourceEvidence[] | undefined
-  let sourceRefs: readonly string[] = []
-  let linkedFragment: string | undefined
-
-  if (record.kind === 'source') {
-    const { detail, state, regionId, neighborhoodId } = record.item
-    heading = t(sourceTypeLabel(detail?.kind))
-    summary = record.item.summary?.trim() ? record.item.summary : t('sourceContentUnavailable')
-    evidence = detail?.evidence ?? []
-    if (detail?.scope === 'user') statuses.push(t('userMemory'))
-    else if (detail?.scope?.startsWith('workspace:')) statuses.push(t('workspaceMemory'))
-    const stateKey = memoryStatus(detail)
-    if (stateKey) statuses.push(t(stateKey))
-    if (state !== 'idle') statuses.push(t('sourceTraceState', { state: t(sourceStates[state]) }))
-    facts.push(['region', regionId], ['neighborhood', neighborhoodId], ['revision', detail?.revision], ['scope', detail?.scope],
-      ['state', state], ['sourceKind', detail?.kind], ['validity', detail?.validityState], ['storage', detail?.storageTier], ['recall', detail?.recallState],
-      ['admission', detail?.admissionState], ['deletion', detail?.deletionState], ['epistemic', detail?.epistemicState],
-      ['evidenceSources', detail?.evidence?.length])
-    linkedFragment = projection?.contextFragments.find(item => item.sourceRefs.includes(record.id))?.id
-  } else if (record.kind === 'projection') {
-    const { sourceId, eventSeq, stage, state } = record.item
-    statuses.push(t(stages[stage]))
-    sourceRefs = [sourceId]
-    facts.push(['sourceId', sourceId], ['event', eventSeq], ['activation', stage], ['state', state])
-  } else if (record.kind === 'fragment') {
-    const { detail, status, order, estimatedTokens } = record.item
-    sourceRefs = record.item.sourceRefs
-    const submission = detail?.submitted ?? (status === 'submitted' ? 'yes' : 'unknown')
-    const compiled = detail?.compiled ?? (status === 'unknown' ? undefined : true)
-    summary = t('fragmentSummary', { count: new Set(sourceRefs).size })
-    statuses.push(t(compiled === undefined ? 'statusUnknown' : compiled ? 'fragmentCompiled' : 'notCompiled'),
-      t(submission === 'yes' ? 'fragmentSubmitted' : submission === 'no' ? 'fragmentNotSubmitted' : 'submissionUnconfirmed'))
-    facts.push(['fragmentOrder', order], ['sourceId', sourceRefs.join(', ')], ['estimatedTokens', estimatedTokens],
-      ['state', status], ['compiled', compiled === undefined ? undefined : String(compiled)], ['submission', submission])
-  } else if (record.kind === 'packet') {
-    const { detail } = record.item
-    sourceRefs = record.item.sourceRefs
-    facts.push(['sourceId', sourceRefs.join(', ')], ['sourceKind', detail?.sourceKind], ['sourceSessionId', detail?.sessionId],
-      ['event', detail?.eventSeq], ['externalSourceId', detail?.externalSourceId])
-    if (detail) statuses.push(t(sourceKinds[detail.sourceKind]))
-    if (record.item.evidence === 'unavailable') summary = t('packetUnavailable')
-  } else if (record.kind === 'aggregation-core') {
-    summary = t('coreSummary', { fragments: manifests.length, sources: new Set(manifests.flatMap(fragment => fragment.sourceRefs)).size })
-    statuses.push(t(activationStatus[record.item.status]), t(submissionConfirmed ? 'fragmentSubmitted' : 'submissionUnconfirmed'))
-    facts.push(['traceId', projection?.traceId], ['activation', record.item.status], ['submission', submissionConfirmed ? 'yes' : 'unknown'])
-  } else if (record.kind === 'region') {
-    summary = t('regionSummary', {
-      neighborhoods: projection?.neighborhoods.filter(item => item.regionId === record.id).length ?? 0,
-      sources: projection?.sources.filter(item => item.regionId === record.id).length ?? 0,
-    })
-  } else if (record.kind === 'neighborhood') {
-    summary = t('sourceCount', { count: projection?.sources.filter(item => item.neighborhoodId === record.id).length ?? 0 })
-    facts.push(['region', record.item.regionId])
-  }
-
-  const related = [...new Set(sourceRefs)].map(id => projection?.sources.find(source => source.id === id)).filter(item => item !== undefined)
-  const firstRelated = related[0]
-  const linkedText = record.kind === 'projection' ? firstRelated?.summary?.trim() : undefined
-  const canViewSource = evidence !== undefined || sourceRefs.length > 0
-  if (statuses.length === 0 || record.item.evidence === 'simulated' || record.item.evidence === 'unavailable') {
-    statuses.push(t(evidenceKeys[record.item.evidence]))
-  }
-
-  return <>
-    <div className={css['inspector-primary']} data-selected-object={record.id}>
-      <h3>{heading}</h3>
-      {summary && <p className={css['inspector-body']}>{summary}</p>}
-      {linkedText && <>
-        <span className={css['inspector-copy']}>{t('linkedSourceText')}</span>
-        <p className={css['inspector-body']}>{linkedText}</p>
-      </>}
-      <div className={css['inspector-status']}>{[...new Set(statuses)].map(status => <span key={status}>{status}</span>)}</div>
-    </div>
-    {event && <p className={css['inspector-copy']}>{t('event')} · {t(stages[event.stage])}</p>}
-    {(canViewSource || canEnter(record) || linkedFragment) && <div className={css['inspector-actions']}>
-      {firstRelated && related.length === 1 && <button type="button" onClick={() => reveal(firstRelated.id, 'galaxy')}>{t('viewSource')}</button>}
-      {canViewSource && related.length !== 1 && <details className={css['source-disclosure']}>
-        <summary>{t('viewSource')}</summary>
-        {evidence && evidence.length > 0 && <ul className={css['source-evidence']}>
-          {evidence.map((item, index) => <li key={`${item.sourceKind}:${index}`}>{t(sourceKinds[item.sourceKind])}</li>)}
-        </ul>}
-        {related.map(source => <button type="button" key={source.id} onClick={() => reveal(source.id, 'galaxy')}>{source.label}</button>)}
-        {(!evidence || evidence.length === 0) && related.length === 0 && <p className={css['inspector-copy']}>{t('sourceEvidenceUnavailable')}</p>}
-      </details>}
-      {canEnter(record) && <button type="button" onClick={() => enter(record.id)}>{t('openRecursive')}</button>}
-      {linkedFragment && <button type="button" onClick={() => reveal(linkedFragment, 'context')}>{t('openFragment')}</button>}
-    </div>}
-    {manifests.length > 0 && <div className={css['context-manifest']}><span>{t('manifest')}</span>
-      {manifests.map(item => <button type="button" key={item.id} className={css['context-manifest-row']} onClick={() => reveal(item.id, 'context')}>
-        <span>{item.label}</span><em>{t('sourceCount', { count: new Set(item.sourceRefs).size })}</em>
-      </button>)}
-    </div>}
-    <details className={css['inspector-disclosure']}>
-      <summary>{t('technicalDetails')}</summary>
-      <InspectorFacts t={t} facts={facts} />
-      {evidence?.map((item, index) => <InspectorFacts key={`${item.sourceKind}:${index}`} t={t} facts={[
-        ['sourceKind', item.sourceKind], ['sourceSessionId', item.sessionId], ['event', item.eventSeq], ['externalSourceId', item.externalSourceId],
-      ]} />)}
-      {event && <InspectorFacts t={t} facts={eventFacts(event)} />}
-    </details>
-  </>
 }

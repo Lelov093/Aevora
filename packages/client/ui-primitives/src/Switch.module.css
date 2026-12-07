@@ -47,3 +47,16 @@
 .switch[aria-checked='true'] .thumb {
   transform: translateX(16px);
 }
+
+:global(body[data-ds-theme='aevora']) .switch {
+  box-shadow: inset 0 0 0 1px var(--aevora-workspace-stroke);
+}
+
+:global(body[data-ds-theme='aevora']) .switch[aria-checked='true'] {
+  background: var(--dsw-specific-selector);
+  box-shadow: inset 0 0 0 1px var(--aevora-focus);
+}
+
+:global(body[data-ds-theme='aevora']) .switch[aria-checked='true'] .thumb {
+  background: var(--aevora-focus);
+}

@@ -2,6 +2,6 @@
   "meta": {
     "title": "Entrada de voz",
     "description": "Transcreva gravações localmente com SenseVoice; o primeiro uso requer a instalação de dependências.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

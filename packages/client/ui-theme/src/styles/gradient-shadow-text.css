@@ -24,6 +24,15 @@ body[data-ds-dark-theme] [data-menu-material] {
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
 }
 
+body[data-ds-theme='aevora'] {
+  --dsw-menu-backdrop-filter: none;
+}
+
+body[data-ds-theme='aevora'] [data-menu-material] {
+  --dsw-elevation-panel: var(--aevora-shadow-float);
+  --dsw-elevation-prominent: var(--aevora-shadow-float);
+}
+
 /* 派生 elevation 值逐元素声明而非从 body 继承：继承传下来的是在 body 上就
    已替换完 var() 的值，组件重绑 --dsw-elevation-stroke-color 将无法进入
    var(--dsw-elevation-*)；逐元素声明让每个元素按自己看到的描边色重新替换

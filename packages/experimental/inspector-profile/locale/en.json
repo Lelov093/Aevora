@@ -2,6 +2,6 @@
   "meta": {
     "title": "Developer tools",
     "description": "Inspect and debug raw session data, grouped chat messages, and the NodeJS backend.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

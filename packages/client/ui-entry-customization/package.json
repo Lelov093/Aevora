@@ -63,5 +63,8 @@
       ]
     }
   },
-  "scripts": {}
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  }
 }

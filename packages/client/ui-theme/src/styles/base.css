@@ -48,15 +48,22 @@ body[data-ds-theme='azure-bloom'] {
   background: #f6fbff;
 }
 
-/* Aevora owns a separate application-wide material layer and canvas. */
+/* Spring Cel layers its controls over a continuous, painted window ground. */
 body[data-ds-theme='aevora'] {
-  --dsw-modal-border: 1px solid var(--aevora-border-soft, #d5f0f2);
-  --dsw-modal-radius: 22px;
-  --dsw-modal-fill: linear-gradient(145deg, #fffffff5, #eefbfff5);
-  --dsw-modal-shadow: 0 20px 70px #4facfe26, inset 0 1px #ffffff;
-  --dsw-modal-blur: blur(22px);
-  background: #f4fbff;
-  background-image: var(--aevora-surface-canvas);
+  --aevora-font-family-text: 'Noto Sans SC', 'Microsoft YaHei UI', 'Segoe UI', 'PingFang SC', system-ui, sans-serif;
+  --dsw-font-family: var(--dsh-font-family-text, var(--aevora-font-family-text)), var(--aevora-font-family-text);
+  --dsw-font-family-brand: 'Trebuchet MS', var(--aevora-font-family-text);
+  --dsw-focus-ring-color: var(--aevora-focus);
+  --dsw-modal-radius: var(--aevora-radius-card);
+  --dsw-modal-fill: var(--aevora-surface-ivory);
+  --dsw-modal-shadow: var(--aevora-shadow-float);
+  --dsw-alias-settings-card-fill: var(--aevora-surface-card);
+  --dsw-alias-settings-card-stroke: var(--aevora-border-soft);
+  background-color: var(--dsw-alias-bg-base);
+}
+
+body[data-ds-theme='aevora'] [data-conscious-ocean-visual] {
+  --dsw-font-family: var(--dsh-font-family-text, var(--dsh-font-family-text-default)), var(--dsh-font-family-text-default);
 }
 
 body[data-ds-theme='azure-bloom'] button,
@@ -72,8 +79,7 @@ body[data-ds-theme='aevora'] button:focus-visible {
   outline-offset: 2px;
 }
 
-body[data-ds-theme='azure-bloom'] button:active:not(:disabled),
-body[data-ds-theme='aevora'] button:active:not(:disabled) {
+body[data-ds-theme='azure-bloom'] button:active:not(:disabled) {
   translate: 0 1px;
 }
 
@@ -87,8 +93,7 @@ body[data-ds-theme='aevora'] button:active:not(:disabled) {
     animation: none !important;
     transition: none !important;
   }
-  body[data-ds-theme='azure-bloom'] button:active:not(:disabled),
-  body[data-ds-theme='aevora'] button:active:not(:disabled) {
+  body[data-ds-theme='azure-bloom'] button:active:not(:disabled) {
     translate: none;
   }
 }

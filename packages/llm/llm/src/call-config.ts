@@ -12,6 +12,30 @@ import type { ReasoningEffortId } from './brand.ts'
 /** Process-local identities of request objects assembled by dsh-agent-loop. */
 const AGENT_LOOP_REQUESTS = new WeakSet<GenerateOptions>()
 
+/** Session-local owner of an independent model call, kept outside provider options. */
+export interface AuxiliaryCallOwner {
+  readonly sessionId: NonNullable<GenerateOptions['sessionId']>
+  readonly purpose: string
+  readonly eventSeq: number
+}
+const auxiliaryOwners = new WeakMap<GenerateOptions, AuxiliaryCallOwner>()
+
+/** @param request - exact stream envelope.
+ * @param owner - durable business event which admitted this invocation.
+ * @returns the same request for dispatch.
+ */
+export function markAuxiliaryRequest<T extends GenerateOptions>(request: T, owner: AuxiliaryCallOwner): T {
+  auxiliaryOwners.set(request, owner)
+  return request
+}
+
+/** @param request - stream envelope.
+ * @returns the caller's Session reference when supplied.
+ */
+export function auxiliaryCallOwner(request: GenerateOptions): AuxiliaryCallOwner | undefined {
+  return auxiliaryOwners.get(request)
+}
+
 /** Concrete generation settings; omitted controls use the selected route's defaults. */
 export interface LlmCallControls {
   reasoningEffort?: ReasoningEffortId

@@ -18,7 +18,7 @@ import { AutomaticVoice } from './automatic.ts'
 import { StreamVoice, StreamNotice, type StreamVoiceFace } from './StreamVoice.tsx'
 import type { VoiceOutput } from './output.ts'
 
-export type { VoiceOutput, VoiceReplyOutcome, VoiceRequestId, VoicePause, VoicePauseId, VoicePauseReason,
+export type { VoiceOutput, VoiceReplyOutcome, VoiceRequestId, VoicePause, VoicePauseId, VoicePauseReason, VoicePlaybackStop,
   VoicePlaybackId, VoicePlaybackState, VoicePlaybackObservation } from './output.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -61,21 +61,31 @@ export function apply(ctx: Context): void {
     mode: automatic.state,
     replies: automatic.replies,
     playback: automatic.playback,
-    arm: async (sessionId) => {
-      playback.stop()
-      automatic.disable()
-      await automatic.toggle(sessionId, true)
-      if (!automatic.state.getSnapshot().enabled) throw new Error('Streaming voice output is unavailable')
+    arm: async (sessionId, owner) => {
+      const mode = automatic.state.getSnapshot()
+      if (owner === 'companion' && (mode.enabled || mode.busy || playback.state.getSnapshot().phase !== 'idle')) {
+        throw new Error('Voice output is already in use')
+      }
+      if (owner === undefined) { playback.stop(); automatic.disable() }
+      await automatic.toggle(sessionId, true, owner === 'companion')
+      const armed = automatic.state.getSnapshot()
+      if (!armed.enabled || armed.session !== sessionId) throw new Error('Streaming voice output is unavailable')
     },
+    setCompanionSpeaker: enabled => automatic.setCompanionSpeaker(enabled),
+    announceCompletion: (text, signal) => automatic.canAnnounceCompletion ? playback.announceCompletion(text, signal) : Promise.resolve(),
     authorize: (requestId) => { automatic.authorize(requestId) },
     pause: (requestId, reason) => automatic.pause(requestId, reason),
     resume: pause => automatic.resume(pause),
     confirmStop: pause => automatic.confirmStop(pause),
-    stop: () => { automatic.disable() },
+    interruptReply: (requestId, batchId) => automatic.interruptReply(requestId, batchId),
+    stop: (owner, reason) => { automatic.disable(owner, reason) },
     settleStop: () => automatic.settleStop(),
   })
   const streamFace: StreamVoiceFace = { hooks: { automaticVoice: automatic.state, streamPlayback: automatic.player.state },
-    toggleStream: (session) => { void automatic.toggle(session) }, ensureStreamSession: (session) => { automatic.ensureSession(session) },
+    toggleStream: (session) => {
+      playback.stop('companion-completion')
+      void automatic.toggle(session)
+    }, ensureStreamSession: (session) => { automatic.ensureSession(session) },
     muteStream: (session) => { if (automatic.state.getSnapshot().session === session) automatic.mute() },
     pauseStream: (session) => { void automatic.togglePause(session) },
     dismissAutoNotice: (sequence) => { automatic.dismiss(sequence) } }

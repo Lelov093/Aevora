@@ -2,6 +2,6 @@
   "meta": {
     "title": "Session search",
     "description": "Give agents tools to search and read earlier sessions from the current workspace.",
-    "detail": "assets/DETAIL.md"
+    "detail": "docs/DETAIL.md"
   }
 }

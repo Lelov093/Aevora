@@ -2,13 +2,16 @@
 
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session/types'
-import type { SessionEventWindow } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionEvent, SessionHeader, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { SessionEventWindow, SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { CognitiveWorldSnapshot } from '../types.ts'
 import type { MemoryClientSnapshotSource } from '@deepseek-ai/dsh-experimental-memory/client'
 import type { OceanSceneProjection } from '../scene-projection.ts'
 import { buildMemoryCognitiveWorld } from '../memory-world.ts'
 import { loadSessionSceneProjection } from '../session-scene-loader.ts'
+import { readOceanRequestInput } from '../request-input.ts'
+import { listOceanCalls, readOceanCall } from '../call-review.ts'
+import { requestSourceReader, reviewOceanInput } from '../request-sources.ts'
 import {
   createSessionProjectionProvider,
   createSessionSceneProjectionOwner,
@@ -29,6 +32,8 @@ interface ClientTransientEntry {
 
 /** Minimal Client Session binding needed by the scene adapter. */
 export interface ConsciousOceanClientSessionBinding {
+  /** Extend the native Session window to the requested historical event. */
+  readonly session: Pick<SessionFace, 'loadThrough'>
   readonly eventSource: ReadonlySnapshotSource<SessionEventWindow>
 }
 
@@ -79,6 +84,12 @@ export interface ConsciousOceanClientSceneBridge {
   } | undefined
   /** @returns the selected Session event window even before a scene trace exists. */
   readonly readEventWindow: () => { readonly sessionId: string; readonly eventWindow: ConsciousOceanClientEventWindow } | undefined
+  /** @returns the calls visible in the selected Session window. */
+  readonly listRequests: () => ReturnType<typeof listOceanCalls>
+  /** @param seq - a catalogue row. @returns its independent input and result. */
+  readonly readCall: (seq: SessionSeq) => ReturnType<typeof readOceanCall> | undefined
+  /** @param seq - AgentLoop submission. @returns the reconstructed, permission-filtered input. */
+  readonly readRequestInput: (seq: SessionSeq) => ReturnType<typeof reviewOceanInput> | undefined
   /** @param listener - called after the selected world or scene changes. @returns unsubscribe. */
   readonly subscribe: (listener: () => void) => () => void
   /** @param sessionId - Session identity to expose through the bridge. */
@@ -93,6 +104,10 @@ function headerOf(sessionId: SessionId): SessionHeader {
 
 function durableEventsOf(entries: readonly (ClientEventEntry | ClientTransientEntry)[]): readonly SessionEvent[] {
   return entries.filter((entry): entry is ClientEventEntry => entry.type === 'event').map(entry => entry.event)
+}
+
+const emptyWorld: CognitiveWorldSnapshot = {
+  schemaVersion: 1, worldVersion: 0, regions: [], neighborhoods: [], nodes: [], relations: [],
 }
 
 function isMemorySource(
@@ -112,23 +127,13 @@ function isMemorySource(
  */
 export function createConsciousOceanClientSceneSource(
   sessions: ConsciousOceanClientSessions,
-  worldOrMemory: CognitiveWorldSnapshot | MemoryClientSnapshotSource,
-): ConsciousOceanClientSceneSource {
-  let memory: MemoryClientSnapshotSource | undefined
-  let worldVersion: number
-  let world: CognitiveWorldSnapshot
-  if (isMemorySource(worldOrMemory)) {
-    memory = worldOrMemory
-    worldVersion = 1
-    world = buildMemoryCognitiveWorld(memory.getSnapshot(), worldVersion)
-  } else {
-    memory = undefined
-    worldVersion = worldOrMemory.worldVersion
-    world = worldOrMemory
-  }
+  worldOrMemory: CognitiveWorldSnapshot | MemoryClientSnapshotSource = emptyWorld,
+) {
+  const baseWorld = isMemorySource(worldOrMemory) ? emptyWorld : worldOrMemory
+  let worldVersion = baseWorld.worldVersion
   const sessionOwner = createSessionProjectionProvider()
   const traceOwner = createTraceProjectionProvider()
-  const sceneOwner = createSessionSceneProjectionOwner(world, sessionOwner.provider, traceOwner.provider)
+  const sceneOwner = createSessionSceneProjectionOwner(baseWorld, sessionOwner.provider, traceOwner.provider)
   const sources = new Map<string, ReadonlySnapshotSource<OceanSceneProjection | undefined>>()
   const eventWindowSources = new Map<string, ReadonlySnapshotSource<ConsciousOceanClientEventWindow | undefined>>()
   const references = new Map<string, {
@@ -138,12 +143,24 @@ export function createConsciousOceanClientSceneSource(
     loaded?: ConsciousOceanClientEventWindow
   }>()
   let disposed = false
-  const stopMemory = memory?.subscribe(() => {
-    if (disposed) return
-    worldVersion += 1
-    world = buildMemoryCognitiveWorld(memory.getSnapshot(), worldVersion)
-    sceneOwner.replaceWorld(world)
-  })
+  let stopMemory: (() => void) | undefined
+  // Memory owns the live world. Its lifecycle must preserve Session subscriptions and recorded inputs.
+  function connectMemory(memory: MemoryClientSnapshotSource): () => void {
+    if (disposed) return () => {}
+    stopMemory?.()
+    const refresh = () => sceneOwner.replaceWorld(buildMemoryCognitiveWorld(memory.getSnapshot(), ++worldVersion))
+    const unsubscribe = memory.subscribe(refresh)
+    const disconnect = () => {
+      if (stopMemory !== disconnect) return
+      stopMemory = undefined
+      unsubscribe()
+      if (!disposed) sceneOwner.replaceWorld({ ...baseWorld, worldVersion: ++worldVersion })
+    }
+    stopMemory = disconnect
+    refresh()
+    return disconnect
+  }
+  if (isMemorySource(worldOrMemory)) connectMemory(worldOrMemory)
 
   const retainSession = (sessionId: SessionId): (() => void) => {
     const key = String(sessionId)
@@ -160,8 +177,12 @@ export function createConsciousOceanClientSceneSource(
         if (references.get(key) !== owner) return
         const window = owner.reference.binding.eventSource.getSnapshot()
         if (owner.loaded === window) return
-        const loaded = loadSessionSceneProjection(headerOf(sessionId), durableEventsOf(window.entries))
+        const previous = owner.loaded
         owner.loaded = window
+        // The world overlay reads the four cognition records. The request reader observes the complete window independently.
+        if (previous && previous.revision + 1 === window.revision && (window.change.kind === 'settle-assistant' ||
+          (window.change.kind === 'append' && !window.change.entries.some(entry => entry.type === 'event' && entry.event.type.startsWith('cognition/'))))) return
+        const loaded = loadSessionSceneProjection(headerOf(sessionId), durableEventsOf(window.entries))
         sessionOwner.replace(sessionId, loaded.session)
         if (loaded.trace === undefined) traceOwner.remove(sessionId)
         else traceOwner.replace(sessionId, loaded.trace)
@@ -226,6 +247,7 @@ export function createConsciousOceanClientSceneSource(
   }
 
   return {
+    connectMemory,
     forSession,
     world: sceneOwner.world,
     dispose: () => {
@@ -294,6 +316,22 @@ export function createConsciousOceanClientSceneBridge(
       const eventWindow = selectedEventWindow.getSnapshot()
       if (eventWindow === undefined) return undefined
       return { sessionId: String(selectedSessionId), eventWindow }
+    },
+    listRequests: () => {
+      const window = selectedEventWindow?.getSnapshot()
+      return window && !disposed ? listOceanCalls(durableEventsOf(window.entries)) : []
+    },
+    readCall: seq => {
+      const window = selectedEventWindow?.getSnapshot()
+      if (!window || disposed || selectedSessionId === undefined) return undefined
+      return readOceanCall(selectedSessionId, durableEventsOf(window.entries), seq, !window.hasMore)
+    },
+    readRequestInput: seq => {
+      if (disposed || selectedSessionId === undefined) return undefined
+      const window = selectedEventWindow?.getSnapshot()
+      if (window === undefined) return undefined
+      const events = durableEventsOf(window.entries)
+      return reviewOceanInput(readOceanRequestInput(selectedSessionId, events, seq), requestSourceReader(selectedSessionId, events, !window.hasMore))
     },
     subscribe: (listener) => {
       if (disposed) return () => {}

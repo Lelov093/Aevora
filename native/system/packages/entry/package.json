@@ -20,12 +20,12 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "README.md",
     "lib/",
     "!lib/*.tsbuildinfo",
     "src/main.c",
     "src/flock.c"
   ],
-  "scripts": {},
   "engines": {
     "node": ">=20"
   },

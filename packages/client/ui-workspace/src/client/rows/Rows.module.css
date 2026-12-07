@@ -353,6 +353,47 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+:global(body[data-ds-theme='aevora']) .sessionRow.selected {
+  background: var(--dsw-specific-session-selected-fill);
+}
+
+:global(body[data-ds-theme='aevora']) .sessionRow.selected:not(.dropBefore) {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Give the painted face a slanted end while the row and focus ring keep their full box. */
+:global(body[data-ds-theme='aevora']) .sessionRow.selected:not(.dropBefore)::before {
+  content: '';
+  position: absolute;
+  inset: 0 4px;
+  z-index: -1;
+  transform: skewX(-13deg);
+  border-radius: var(--dsw-specific-session-selected-radius);
+  background: var(--dsw-specific-session-selected-fill);
+  box-shadow: var(--dsw-specific-session-selected-shadow);
+  pointer-events: none;
+}
+
+:global(body[data-ds-theme='aevora']) .selected {
+  color: var(--dsw-specific-session-selected-color);
+  --dsw-alias-label-tertiary: currentColor;
+  --dsw-alias-label-caption: currentColor;
+  --dsw-alias-label-secondary: currentColor;
+}
+
+:global(body[data-ds-theme='aevora']) .selected .renameInput {
+  color: var(--aevora-ink);
+}
+
+@media (hover: hover) {
+  :global(body[data-ds-theme='aevora']) .sessionRow.selected:hover .rowActions {
+    --dsw-alias-interactive-bg-hover: var(--aevora-step-blue);
+  }
+}
+
 /* Session drag insert marker: a leading chevron and 2px rule between rows,
    absolutely positioned so it neither resembles a row border nor changes layout. */
 .sessionRow.dropBefore,

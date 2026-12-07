@@ -297,7 +297,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:glob',
     order: ctx.systemPrompt.getSectionOrder('TOOL_GLOB'),
-    text: ({ scope }) => ctx.tools.get('glob', scope) === undefined
+    text: ({ scope, toolSet }) => ctx.tools.get('glob', scope, toolSet) === undefined
       ? ''
       : 'Use the glob tool — not shell find — to discover files by path pattern.',
   })

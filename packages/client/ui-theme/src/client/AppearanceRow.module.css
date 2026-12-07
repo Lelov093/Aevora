@@ -53,20 +53,19 @@
 
 .themeCube[data-theme='azure-bloom'].selected {
   border-color: #83bde1;
-  background: var(--aevora-selection-gradient, linear-gradient(102deg, #dbeeff, #cef9f5));
+  background: linear-gradient(102deg, #dbeeff, #cef9f5);
   box-shadow: 0 10px 24px rgb(33 97 143 / 12%);
 }
 
 .themeCube[data-theme='aevora'] {
-  border-color: #a7d9eb;
-  background: linear-gradient(135deg, rgb(255 255 255 / 78%), rgb(233 250 255 / 84%));
-  box-shadow: 0 10px 24px rgb(49 129 164 / 10%);
+  border-color: var(--aevora-ink-edge, #27479c);
+  background: var(--aevora-key-face, linear-gradient(155deg, #fff8d9, #ffefb7));
+  color: var(--aevora-ink, #151c48);
+  box-shadow: var(--aevora-key-step, inset 0 1px 0 #fff, 1px 3px 0 #1947a0);
 }
 
 .themeCube[data-theme='aevora'].selected {
-  border-color: #62bbef;
-  background: var(--aevora-selection-gradient, linear-gradient(102deg, #dff4ff, #d9fff2));
-  box-shadow: 0 12px 28px rgb(49 129 164 / 15%);
+  background: var(--aevora-selection-gradient, linear-gradient(102deg, #c8f8df, #ddfaf5));
 }
 
 @media (hover: hover) {

@@ -38,6 +38,8 @@ export const ru = {
   'aevora.pending': "Пока не подключено",
   'aevora.account.title': "Аккаунт Aevora",
   'aevora.account.pending': "Аккаунты Aevora пока не подключены. Локальные функции доступны без входа. Модели настраиваются отдельно в настройках.",
+  'aevora.companion.show': 'Показать помощника',
+  'aevora.companion.unavailable': 'Не удалось показать помощника. Попробуйте ещё раз.',
   'aevora.feedback.title': "Обратная связь",
   'aevora.feedback.pending': "Канал обратной связи Aevora пока не подключён.",
   'aevora.rating.title': "Оценить ответ",

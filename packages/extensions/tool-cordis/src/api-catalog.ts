@@ -476,10 +476,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'completion after the encoded raster has been fully decoded.',
       },
       {
-        signature: 'async saveImages(inputs: readonly SaveImageAttachment[]): Promise<readonly ImageAttachmentRef[]>',
-        description: 'Validate and durably commit one ordered image batch.',
-        parameters: [{ name: 'inputs', description: 'encoded images in owning-message order.' }],
+        signature: 'async saveImages(inputs: readonly SaveImageAttachment[], signal?: AbortSignal): Promise<readonly ImageAttachmentRef[]>',
+        description: 'Validate and durably commit one ordered image batch. Failed or cancelled batches return no references. Objects already published may remain in the store.',
+        parameters: [{ name: 'inputs', description: 'encoded images in owning-message order.' }, { name: 'signal', description: 'optional cancellation checked before validation and between storage operations.' }],
         returns: 'durable normalized attachment references in the same order after every member succeeds.',
+        throws: ['the signal reason when the batch is cancelled.'],
       },
       {
         signature: 'async admitPromptContent( content: readonly AttachmentAdmissionPart[], ): Promise<AdmittedPromptContentPart[]>',
@@ -3675,6 +3676,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the exact disposer that lifts this restriction.',
       },
       {
+        signature: 'restrictStep(accepts: (name: string) => boolean): () => void',
+        description: 'Narrow the tools admitted to each new step of the calling agent, including its scoped registrations.',
+        parameters: [{ name: 'accepts', description: 'Synchronous name predicate. All filters installed for this agent must accept the tool.' }],
+        returns: 'Disposer that lifts the filter for subsequent steps.',
+      },
+      {
         signature: 'get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined',
         description: 'Look up a tool as one scope sees it (scoped shadows global; a restricted-away global reads as absent). Presenters pass the calling agent so the rendered card matches the definition that actually executed.',
         parameters: [{ name: 'name', description: 'the tool name as registered.' }, { name: 'scope', description: 'the viewing scope (the agent); omitted = the global view.' }, { name: 'toolSet', description: 'step admission; omit only to inspect registered definitions.' }],
@@ -4404,6 +4411,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.modelSelection - captured step selection, retained across retries; omitted effort uses adapter defaults. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/request-dispatch',
+    mode: 'emit',
+    signature: '\'agent/request-dispatch\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; attempt: number; headerSeq: SessionSeq; inputThroughSeq: SessionSeq; request: GenerateOptions }): void',
+    summary: 'Announces one frozen attempt as the loop hands it to local LLM dispatch.',
+    description: 'Announces one frozen attempt as the loop hands it to local LLM dispatch.',
+    parameters: [{ name: 'payload', description: 'owning agent, turn, step, one-based attempt, effective header, last included event and frozen envelope.' }],
+  },
+  {
     name: 'agent/request-error',
     mode: 'waterfall',
     signature: '\'agent/request-error\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; provider: string; failure: LlmFailure; retryPolicy: ResolvedRetryPolicy | undefined; signal: AbortSignal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>',
@@ -4676,12 +4691,28 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
   },
   {
+    name: 'llm/adapter-input',
+    mode: 'parallel',
+    signature: '\'llm/adapter-input\'(request: GenerateOptions, projection: AdapterInputProjection): void',
+    summary: 'Reports the route transformations used for one local adapter invocation.',
+    description: 'Reports the route transformations used for one local adapter invocation.',
+    parameters: [{ name: 'request', description: 'original stream request, before route projection.' }, { name: 'projection', description: 'historical inputs needed to reproduce the adapter\'s arguments.' }],
+  },
+  {
     name: 'llm/adapters-updated',
     mode: 'emit',
     signature: '\'llm/adapters-updated\'(): void',
     summary: 'The provider topology changed: an adapter registered or unregistered routes, or the configurable-provider directory gained or lost entries.',
     description: 'The provider topology changed: an adapter registered or unregistered routes, or the configurable-provider directory gained or lost entries. This payload-free registry notification fires at each commit point (including registration disposal); consumers re-read `listProviders()`, `listModels()`, or `listConfigurableProviders()` for the new state. Observer failures are contained and cannot veto the registry mutation.',
     parameters: [],
+  },
+  {
+    name: 'llm/required-tool',
+    mode: 'bail',
+    signature: '\'llm/required-tool\'(options: GenerateOptions): string | { kind: \'none\' } | undefined',
+    summary: 'Require one advertised tool or a text-only answer on the current request.',
+    description: 'Require one advertised tool or a text-only answer on the current request.',
+    parameters: [{ name: 'options', description: 'Request being sent, after tool projection.' }],
   },
   {
     name: 'llm/stream',
@@ -5062,6 +5093,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ActionCardView',
     declaration: 'export interface ActionCardView {\n    readonly proposals: Readonly<Record<string, ActionCardProposal>>;\n    readonly decisions: Readonly<Record<string, ActionCardDecision>>;\n}',
+  },
+  {
+    name: 'AdapterInputProjection',
+    declaration: 'export interface AdapterInputProjection {\n    readonly toolUpdate?: ToolUpdate;\n    readonly imagesAsText: boolean;\n    readonly filePaths: readonly (string | null)[];\n    readonly strippedReplayProviders: readonly string[];\n    readonly inlineImagesOnly?: true;\n}',
   },
   {
     name: 'AdapterRegistrationHandle',
@@ -8857,7 +8892,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>;\n    definitions(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[];\n    schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[];\n    setExecutor(executor: ToolExecutor): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): string | undefined;\n}',
+    declaration: 'export class ToolsService extends Service {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(definition: ToolDefinition, options: ToolRegistrationOptions = {}): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    restrictStep(accepts: (name: string) => boolean): () => void;\n    get(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    executable(name: string, scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolDefinition | undefined;\n    async resolve(context: ToolActivationContext): Promise<ResolvedToolSet>;\n    definitions(scope?: ScopeKey, toolSet?: ResolvedToolSet): readonly ToolDefinition[];\n    schemas(scope?: ScopeKey, toolSet?: ResolvedToolSet): ToolSchema[];\n    setExecutor(executor: ToolExecutor): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): string | undefined;\n}',
   },
   {
     name: 'ToolUpdate',

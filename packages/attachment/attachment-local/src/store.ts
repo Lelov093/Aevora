@@ -186,18 +186,21 @@ async function ensureDurableHome(path: string): Promise<string> {
  * Publish one already verified normalized image below a versioned attachment root.
  * @param root - absolute `DSH_HOME/attachments/v1` root.
  * @param prepared - deterministic normalized bytes and reference.
+ * @param signal - optional cancellation for staging and before the immutable link starts.
  * @returns durable content-addressed normalized image reference.
  */
 export async function commitPreparedImageFile(
   root: string,
   prepared: PreparedImageFile,
+  signal?: AbortSignal,
 ): Promise<ImageAttachmentRef> {
+  signal?.throwIfAborted()
   const normalized = prepared.data
   const sha256 = ensureReference(prepared.ref)
   if (digest(normalized) !== sha256 || normalized.byteLength !== prepared.ref.bytes) {
     throw new AttachmentError('Prepared attachment bytes do not match their reference.', 'ATTACHMENT_CORRUPT')
   }
-  await publishImmutableObject(root, normalizedImagePath(root, prepared.ref), normalized, sha256)
+  await publishImmutableObject(root, normalizedImagePath(root, prepared.ref), normalized, sha256, signal)
   return prepared.ref
 }
 
@@ -210,21 +213,24 @@ export async function commitPreparedImageFile(
  * @param target - absolute final object path below `root`.
  * @param data - exact object bytes whose digest is `sha256`.
  * @param sha256 - hex digest the stored bytes must match on deduplication.
+ * @param signal - optional cancellation for staging and before the immutable link starts.
  */
 export async function publishImmutableObject(
   root: string,
   target: string,
   data: Uint8Array,
   sha256: string,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted()
   const staged = await stageImmutableObject(root, (function* (): Iterable<Uint8Array> {
     yield data
-  })())
+  })(), signal)
   if (staged.sha256 !== sha256) {
     await removeTemporary(staged.path)
     throw new AttachmentError('Attachment bytes do not match their publication digest.', 'ATTACHMENT_CORRUPT')
   }
-  await publishStagedObject(root, target, staged)
+  await publishStagedObject(root, target, staged, signal)
 }
 
 /** Digest and byte count produced while streaming one immutable object to disk. */
@@ -317,6 +323,7 @@ async function stageImmutableObject(
   // another process created can never be mistaken for durable publication.
   const boundary = await ensureDurableHome(dirname(dirname(resolve(root))))
   await ensureDurableDirectory(staging, boundary)
+  signal?.throwIfAborted()
   const temporary = join(staging, randomUUID())
   let handle
   try {
@@ -351,10 +358,12 @@ async function publishStagedObject(
   root: string,
   target: string,
   staged: StagedImmutableObject,
+  signal?: AbortSignal,
 ): Promise<void> {
   const parent = dirname(target)
   try {
     await ensureDurableDirectory(parent, staged.boundary)
+    signal?.throwIfAborted()
     try {
       await link(staged.path, target)
     } catch (error) {
@@ -382,7 +391,7 @@ async function publishStagedObject(
     }
   } catch (error) {
     await removeTemporary(staged.path)
-    if (error instanceof AttachmentError) throw error
+    if (error instanceof AttachmentError || signal?.aborted === true) throw error
     throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
   }
 }

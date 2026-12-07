@@ -26,6 +26,7 @@
  * @module dsh-llm-pi-ai/adapter
  */
 
+import type { Events } from '@deepseek-ai/cordis'
 import type {
   Api,
   AuthContext,
@@ -113,6 +114,8 @@ export interface PiAiAdapterOptions {
    * conversion because its stored replay state is unusable by this build.
    */
   onReplayDegrade?: (detail: { provider: string; model: string; reason: string }) => void
+  /** Optional activity-owned choice of a named tool or a text-only answer. */
+  requiredTool?: Events['llm/required-tool']
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -229,6 +232,7 @@ function requestHeaders(headers: Readonly<Record<string, string>> | undefined): 
  * restart; model descriptors come from the collection those profiles built.
  */
 export class PiAiAdapter extends LlmAdapter {
+  override readonly supportsInlineImagesOnly = true
   private snapshot: PiAiSnapshot | undefined
 
   constructor(private readonly config: PiAiAdapterOptions) {
@@ -406,15 +410,29 @@ export class PiAiAdapter extends LlmAdapter {
         ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history')
         : await toPiContext({ ...request, signal: watchdog.signal }, {
           attachments,
-          resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
+          resolveImageAccess: ref => options.inlineImagesOnly === true ? undefined : this.config.resolveImageAccess?.(attachments, ref),
           maxRequestImageBytes: profile.maxRequestImageBytes,
           requestImagePolicy: {
             maxPixels: profile.requestImagePixelBudget,
             maxBytes: profile.requestImageMaxBytes,
           },
         }, onReplayDegrade, updates.systemPromptUpdate === 'in-history')
+      const requiredTool = this.config.requiredTool?.(options)
+      if (requiredTool !== undefined && (model.api !== 'openai-completions'
+        || typeof requiredTool === 'string' && !context.tools?.some(tool => tool.name === requiredTool))) {
+        throw new LlmError('This route cannot request the selected tool', 'UNSUPPORTED_OPTION')
+      }
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
+        ...requiredTool === undefined ? {} : { onPayload(payload: unknown) {
+          if (typeof payload !== 'object' || payload === null) throw new LlmError('Expected a Chat Completions request', 'UNSUPPORTED_OPTION')
+          if (typeof requiredTool !== 'string') return { ...payload, tool_choice: 'none' }
+          if (!('tools' in payload) || !Array.isArray(payload.tools)
+            || !payload.tools.some(tool => tool?.type === 'function' && tool.function?.name === requiredTool)) {
+            throw new LlmError('The selected tool is missing from the provider request', 'UNSUPPORTED_OPTION')
+          }
+          return { ...payload, tool_choice: { type: 'function', function: { name: requiredTool } } }
+        } },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
