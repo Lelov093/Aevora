@@ -12,7 +12,7 @@ Aevora is a desktop AI companion for Windows. Chat, work with files, schedule re
 | --- | --- |
 | Personalize the companion | Open **Settings → Aevora role card** to set an identity, tone and limits. New chats use the active version. Existing chats keep the version captured when they were created. Review, revise or forget preferences in Memory. |
 | Understand a reply | Select a request in **Cognitive Space** to see its sources, why memories were recalled and what reached the model. Preview how a change might affect future requests. Historical requests stay intact. |
-| Pick up unfinished work | Go to **Companion → Companion activity** to return to the original chat for a question, a reading discovery or a long-term goal. **Entries** shows what a diary entry drew on. |
+| Pick up unfinished work | Go to **Companion → Companion activity** to return to the original chat for a question, a reading discovery or a long-term goal. Open an entry in **Diary** to see its sources. |
 | Control interruptions | Under **Companion → Desktop companion**, manage proactive messages, spoken announcements and background reading separately. Quiet the companion while you work and restore the notifications you want later. |
 | Personalize the workspace | Choose Spring Cel, Dusk Rain Glass, Cloud Whale Route or another theme in **Settings → Appearance**. Your workspaces, chats and settings carry across themes. |
 
@@ -69,8 +69,8 @@ Manage the diary, reading, QQ and related features under **Plugins → Aevora**.
 
 ### Reading and topic research
 
-- **Reading schedule** — Open **Companion → Entries → Reading schedule**. Set a topic or starting page, time, number of attempts and sharing preference. Configure web search for further exploration. Background diary writing has its own permission.
-- **Topic research** — In **Topic research** on the same page, enter a question, approved public HTTPS pages, a check interval, an end time and an attempt limit. The companion reads those pages in rotation, anonymously, and saves excerpts and their sources. It skips redirects and uses neither search nor a model for these checks. Failed attempts count toward the limit. Checks stop at the deadline or when the allowance runs out.
+- **Reading schedule** — Open **Companion → Diary → Reading schedule**. Set a topic or starting page, time, number of attempts and sharing preference. Configure web search for further exploration. Background diary writing has its own permission.
+- **Topic research** — Under **Companion → Diary → Topic research**, enter a question, approved public HTTPS pages, a check interval, an end time and an attempt limit. The companion reads those pages in rotation, anonymously, and saves excerpts and their sources. It skips redirects and uses neither search nor a model for these checks. Failed attempts count toward the limit. Checks stop at the deadline or when the allowance runs out.
 - **Share inbox** — Open **Companion → Share inbox** to find a missed notification. A discovery counts as opened once the original message is located. If delivery needs review, check that message before deciding what to do.
 
 ### Continue a goal over several days
@@ -101,7 +101,7 @@ For example, you can ask the companion to organize notes from two meetings and i
 
 ## Back up and update
 
-Keep using the same checkout. Quit with `Stop.cmd` and verify the app has stopped. Back up both directories together outside the repository and treat the backup as private.
+Keep using the same checkout. Double-click `Stop.cmd` and run `.\Stop.cmd --check` to verify the app has stopped. Back up both directories together outside the repository and treat the backup as private.
 
 | Path relative to the repository | Contents |
 | --- | --- |
@@ -111,7 +111,6 @@ Keep using the same checkout. Quit with `Stop.cmd` and verify the app has stoppe
 Use the following commands after backing up a checkout with no local source edits. If Git reports conflicts or diverging branches, preserve your changes and review the differences before proceeding.
 
 ```powershell
-.\Stop.cmd --check
 git pull --ff-only
 pnpm install --frozen-lockfile
 pnpm run build
