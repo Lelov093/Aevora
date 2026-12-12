@@ -20,7 +20,7 @@ export function syncWindowsAppearance(): void {
     const menu = installWindowsMenu()
     const probe = document.createElement('span')
     probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;'
-      + 'background-color:var(--dsw-windows-caption-fill,var(--dsw-specific-sidebar-fill));color:var(--dsw-alias-label-primary)'
+      + 'background-color:var(--dsw-windows-caption-fill,var(--dsw-specific-sidebar-fill));color:var(--dsw-windows-caption-ink,var(--dsw-alias-label-primary))'
     document.body.append(probe)
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 1

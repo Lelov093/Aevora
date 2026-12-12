@@ -3,6 +3,10 @@ import { type Context, type Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { principalOf, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type { CognitiveSourceId, RecallImpact } from '@deepseek-ai/dsh-experimental-conscious-ocean/types'
+import { previewRecall } from './recall-preview.ts'
+import { CompanionActivity } from './companion-activity.ts'
+import type { CompanionActivitySnapshot } from './companion-activity-types.ts'
 import { installDiaryRecall, listDiaryEntries } from './diary-context.ts'
 import Schema from '@deepseek-ai/schemastery'
 import type { SessionPromptRequest, SessionPromptValue } from '@deepseek-ai/dsh-api-session-controller'
@@ -17,6 +21,11 @@ import { installPersonalSourcePolicy, learningFeedbackSources } from './personal
 import { installPreferenceFeedback } from './preference-feedback.ts'
 import { installMemoryDream } from './memory-dream.ts'
 import { installToolExperience } from './tool-experience.ts'
+import { installUsage, usagePrices } from './usage.ts'
+import { installMissions } from './missions.ts'
+import type { Mission, MissionDirectory, MissionReply, MissionChange } from './mission-types.ts'
+import type { UsageReport, VoiceReceipt } from './usage-types.ts'
+import type { GrowthChange, GrowthResult, GrowthSnapshot } from './growth-types.ts'
 import { QqSocial } from './qq-social.ts'
 import { QqOwnerDialogue } from './qq-owner-dialogue.ts'
 import { qqOwnerReceivedFiles } from './qq-owner-record.ts'
@@ -39,6 +48,7 @@ export const inject: readonly string[] = []
 
 /** Desktop pet availability, notification preference, and binding in this Profile. */
 export const Config = Schema.object({
+  usagePrices,
   qqContext: QqSocial.Config.default({}),
   qqEnabled: Schema.boolean().default(true).volatile(),
   readingEnabled: Schema.boolean().default(true).volatile(),
@@ -46,6 +56,9 @@ export const Config = Schema.object({
   memoryDreamEnabled: Schema.boolean().default(false).volatile(),
   douyinEnabled: Schema.boolean().default(true).volatile(),
   petEnabled: Schema.boolean().default(true).volatile(),
+  petText: Schema.union(['all', 'results', 'off'] as const).default('all').volatile(),
+  petAnnouncements: Schema.boolean().default(true).volatile(),
+  petProactive: Schema.boolean().default(true).volatile(),
   petCompletion: Schema.union(['visible', 'spoken'] as const).default('visible').volatile(),
   diary: Schema.object({
     autoOutputTokens: Schema.natural().min(128).max(2048).default(2048),
@@ -93,6 +106,113 @@ function whileEnabled(ctx: Context, gate: string, enabled: Volatile<boolean>, mo
 export class AevoraControlService extends TypertRemoteService {
   static inject = inject
   static Config = Config
+
+  private readonly activity: CompanionActivity
+
+  /** @returns Available owner workspaces and original task addresses. */
+  @Remote
+  async missionDirectory(): Promise<MissionDirectory | null> {
+    if (principalOf(this.ctx.invocation)) return null
+    return this.ctx.get('aevoraMissions')?.list() ?? null
+  }
+
+  /**
+   * @param sessionId - Original workspace Session.
+   * @returns Last saved task card for the local owner, if available.
+   */
+  @Remote
+  async readMission(sessionId: SessionId): Promise<Mission | null> {
+    if (principalOf(this.ctx.invocation)) return null
+    return this.ctx.get('aevoraMissions')?.read(sessionId) ?? null
+  }
+
+  /**
+   * @param change - Owner's explicit task action and expected revision.
+   * @returns The new durable state or a reason to review the last saved state.
+   */
+  @Remote
+  async changeMission(change: MissionChange): Promise<MissionReply> {
+    const missions = this.ctx.get('aevoraMissions')
+    if (principalOf(this.ctx.invocation) || !missions) return { kind: 'unavailable', task: null }
+    return missions.change(change)
+  }
+
+  /**
+   * @param sessionId - Owner-selected chat, or null for the selected companion.
+   * @param signal - Page lifetime.
+   * @returns Content-free attempts and verified child groups, or null if the selection is unavailable.
+   */
+  @Remote
+  async readUsage(sessionId: SessionId | null, signal: AbortSignal): Promise<UsageReport | null> {
+    if (principalOf(this.ctx.invocation)) return null
+    return this.ctx.get('aevoraUsage')?.read(sessionId, signal) ?? null
+  }
+
+  /**
+   * @param sessionId - Chat initiating the audio operation.
+   * @param receipt - Local terminal counters with no audio or transcript.
+   * @returns Whether the local Session accepted this observation.
+   */
+  @Remote
+  async observeVoiceUsage(sessionId: SessionId, receipt: VoiceReceipt): Promise<boolean> {
+    if (principalOf(this.ctx.invocation)) return false
+    return this.ctx.get('aevoraUsage')?.voice(sessionId, receipt) ?? false
+  }
+
+  /** @returns The Profile owner's saved methods and pending trials, or null without access. */
+  @Remote
+  async readGrowth(): Promise<GrowthSnapshot | null> {
+    if (principalOf(this.ctx.invocation)) return null
+    return this.ctx.get('aevoraGrowth')?.read() ?? null
+  }
+
+  /**
+   * @param change - Explicit decision about the displayed revision and, for trials, one chat.
+   * @param signal - Lifetime of this confirmation.
+   * @returns Whether the action committed or requires a fresh review.
+   */
+  @Remote
+  async changeGrowth(change: GrowthChange, signal: AbortSignal): Promise<GrowthResult> {
+    if (principalOf(this.ctx.invocation)) return 'unavailable'
+    return this.ctx.get('aevoraGrowth')?.change(change, signal) ?? 'unavailable'
+  }
+
+  /**
+   * @param current - Owner's current chat, excluded from the cross-chat count.
+   * @param source - Selected memory source.
+   * @param revision - Current Memory revision.
+   * @param signal - Lifetime of the open preview.
+   * @returns Accessible topic and chat references, or null if the selection can no longer be verified.
+   */
+  @Remote
+  async previewRecallImpact(current: SessionId, source: CognitiveSourceId, revision: number, signal: AbortSignal): Promise<RecallImpact | null> {
+    if (principalOf(this.ctx.invocation)) return null
+    return previewRecall(this.ctx, current, source, revision, signal)
+  }
+
+  /**
+   * @param signal - Lifetime of the activity tab.
+   * @returns The Profile owner's current companion history and access changes.
+   */
+  @Remote({ mode: 'stream' })
+  async *followActivity(signal: AbortSignal): AsyncIterable<CompanionActivitySnapshot | null> {
+    if (principalOf(this.ctx.invocation)) throw new Error('Companion activity requires the Profile owner')
+    yield* this.activity.follow(signal)
+  }
+
+  /**
+   * @param sessionId - Verified chat address from the displayed activity.
+   * @returns Whether that same companion chat is still available for navigation.
+   */
+  @Remote
+  async canOpenActivityChat(sessionId: SessionId): Promise<boolean> {
+    if (principalOf(this.ctx.invocation)) return false
+    const companions = this.ctx.get('aevoraCompanions')
+    if (companions?.selectedChatBinding().sessionId !== sessionId) return false
+    const saved = await companions.readSelectedChat()
+    return saved.sessionId === sessionId && saved.events.length > 0 && companions.selectedChatBinding().sessionId === sessionId
+      && !this.ctx.get('workspaceRegistry')?.archivedSessionIds.includes(sessionId)
+  }
 
   /** Current source references for personal improvement candidates in the selected companion's chat. */
   async personalLearningSources(): Promise<{ sessionId: string; eventSeq: number; messageId: string; version: string }[]> {
@@ -182,6 +302,11 @@ export class AevoraControlService extends TypertRemoteService {
    */
   constructor(ctx: Context, config: ReturnType<typeof Config>) {
     super(ctx, 'aevoraControl')
+    ctx.inject(['profileContext', 'storageDomain', 'workspaceRegistry', 'sessionController', 'agents', 'sessions',
+      'goals', 'subagents', 'llm'], installMissions)
+    ctx.inject(['sessionProjections', 'sessionPersistence', 'sessions', 'workspaceRegistry'], scope =>
+      installUsage(scope, config.usagePrices))
+    this.activity = new CompanionActivity(ctx, () => ({ diary: config.diaryEnabled.get(), reading: config.readingEnabled.get() }))
     ctx.inject(['sessions', 'sessionPersistence'], scope => {
       installPersonalSourcePolicy(scope)
       const readEvidence = installPreferenceFeedback(scope)
@@ -207,15 +332,18 @@ export class AevoraControlService extends TypertRemoteService {
       }, { global: true })
     })
     ctx.inject(['commands', 'profileContext', 'skills', 'storageDomain', 'systemPrompt'], installToolExperience)
-    ctx.plugin(CompanionDraftGrants)
+    const showBubble = () => config.petEnabled.get() && config.petText.get() !== 'off' && config.petProactive.get()
+    ctx.plugin(CompanionDraftGrants, { showBubble })
     const readingLifetime = new AbortController()
     ctx.effect(() => () => readingLifetime.abort(), 'aevora-control: stop public page reads')
     ctx.provide('aevoraActivityPage', activityPageReader(readingLifetime.signal))
     whileEnabled(ctx, 'aevoraReadingEnabled', config.readingEnabled, scope => {
       scope.plugin(ReadingActivities, {
         current: () => config.petBinding.get(),
+        proactive: () => config.petProactive.get(),
+        showBubble,
         watch: listener => ctx.on('loader/volatile-update', paths => {
-          if (paths.some(([field]) => field === 'petBinding')) listener()
+          if (paths.some(([field]) => field === 'petBinding' || field === 'petProactive' && config.petProactive.get())) listener()
         }),
       })
     })

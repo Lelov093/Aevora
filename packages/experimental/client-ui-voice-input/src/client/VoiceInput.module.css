@@ -53,8 +53,10 @@
   color: light-dark(#fff, #143138);
 }
 
-.voicePrimary:hover:not(:disabled) {
-  background: light-dark(#104e55, #baeae4);
+@media (hover: hover) {
+  .voicePrimary:hover:not(:disabled) {
+    background: light-dark(#104e55, #baeae4);
+  }
 }
 
 .composerTranscript {
@@ -194,6 +196,7 @@
   height: 6px;
   margin-inline-end: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: currentColor;
   vertical-align: 2px;
 }

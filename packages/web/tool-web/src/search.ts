@@ -10,7 +10,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolResult, WebSearchResultView, WebSource } from '@deepseek-ai/dsh-tools'
 import { truncateWithoutSplittingSurrogatePair } from '@deepseek-ai/dsh-output-retention'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web'
+import type { WebSearchOwner, WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web'
 import { EXTERNAL_WEB_CONTENT_NOTICE } from './trust.ts'
 
 /**
@@ -266,9 +266,13 @@ async function runSearchQueries(
   queries: string[],
   maxResults: number,
   signal: AbortSignal,
+  owner?: Omit<WebSearchOwner, 'queryIndex'>,
 ): Promise<WebSearchResult> {
+  const search = (query: string, index: number, cancel: AbortSignal) => owner
+    ? ctx.web.search({ query, maxResults }, cancel, { ...owner, queryIndex: index })
+    : ctx.web.search({ query, maxResults }, cancel)
   if (queries.length === 1) {
-    return ctx.web.search({ query: queries[0] as string, maxResults }, signal)
+    return search(queries[0]!, 0, signal)
   }
   const controller = new AbortController()
   const batchSignal = AbortSignal.any([signal, controller.signal])
@@ -276,7 +280,7 @@ async function runSearchQueries(
   const results: WebSearchResult[] = []
   const searches = queries.map(async (query, index) => {
     try {
-      results[index] = await ctx.web.search({ query, maxResults }, batchSignal)
+      results[index] = await search(query, index, batchSignal)
     } catch (error) {
       if (firstFailure === undefined) firstFailure = { error }
       controller.abort(error)
@@ -402,7 +406,8 @@ export function applyWebSearchTool(
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const queries = parseSearchArgs(args, maxQueries)
-      const result = await runSearchQueries(ctx, queries, maxResults, exec.signal)
+      const result = await runSearchQueries(ctx, queries, maxResults, exec.signal,
+        exec.agent && { sessionId: exec.agent.id, callId: exec.callId })
       return {
         ...result.content !== undefined ? { content: result.content } : {},
         sources: result.sources.map(source => modelSource(source, summaryMaxChars)),

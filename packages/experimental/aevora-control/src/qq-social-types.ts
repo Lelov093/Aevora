@@ -1,7 +1,20 @@
 export type { QqOwnerImageChoice, QqOwnerImageRequest, QqOwnerImageResult } from './qq-owner-image-record.ts'
 
+/** Connection refusals contain no account identifiers, provider diagnostics or secret material. */
+export type QqConnectionProblem = 'occupied' | 'changed' | 'app-id' | 'missing' | 'credential' | 'storage' | 'unconfirmed' | 'cleanup'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** The connection form uses the reason to choose an actionable localized message. */
+    'aevora/qq-connection': { readonly reason: QqConnectionProblem }
+  }
+}
+
 /** Optional controls owned by one QQ audience. Omitted fields inherit from its Session. */
 export interface QqTurnControls { maxTokens?: number; maxCalls?: number; reasoningEffort?: string }
+
+/** An unresolved incoming message is independent of the latest reply or send receipt. */
+export type QqInboxProblem = 'unconfirmed' | 'missing' | 'unavailable' | 'partial' | 'mismatch' | 'changed' | 'revoked'
 
 /** Settings and outcomes for explicitly authorized QQ Bot conversations. */
 export interface QqRule {
@@ -19,6 +32,8 @@ export interface QqRule {
   model: string
   last: string
   receipt: string
+  receivedCount?: number
+  inboxIssues?: { messageId: string; reason: QqInboxProblem }[]
   /** Absent for ordinary contacts, groups and grants created before explicit owner confirmation. */
   ownerSession?: string
   ownerTitle?: string
@@ -53,6 +68,10 @@ export interface QqSocialState {
   name: string
   appId: string
   active: boolean
+  /** Another companion owns the active gateway. Its identity and account details stay private. */
+  occupied?: boolean
+  /** Old reservations without enough evidence to identify their conversation. */
+  unverifiedLegacy?: number
   revision: number
   status: 'off' | 'connecting' | 'ready' | 'failed'
   selectedModel: string

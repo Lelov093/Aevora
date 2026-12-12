@@ -34,18 +34,25 @@ export function observeAuxiliaryCalls(ctx: Context): () => void {
         return
       }
       const assembled = new BlockAssembler()
+      let firstTextAt: number | undefined
       let finished = false
-      const settle = (finish: string): void => {
+      const settle = (finish: string, code?: string): void => {
         finished = true
         try {
           appendPluginRecord(session, 'plugin:conscious-ocean/call-result', { callSeq: seq, finish,
-            output: assembled.blocks(), ...(assembled.usage && { usage: assembled.usage }) })
+            output: assembled.blocks(), ...(assembled.usage && { usage: assembled.usage }),
+            ...(code && /^[\w.\-/]{1,120}$/u.test(code) && { failureCode: code }),
+            ...(firstTextAt !== undefined && { firstTextAt }) })
         } catch (error) { ctx.logger.warn('conscious-ocean: independent result could not be recorded', error) }
       }
       try {
         for await (const chunk of next()) {
+          if (chunk.type === 'text-delta' && chunk.text.trim() && firstTextAt === undefined) firstTextAt = Date.now()
           assembled.push(chunk)
-          if (chunk.type === 'finish') settle(chunk.reason.kind)
+          if (chunk.type === 'finish') {
+            const reason = chunk.reason
+            settle(reason.kind, reason.kind === 'error' || reason.kind === 'aborted' ? reason.failure.code : undefined)
+          }
           yield chunk
         }
       } catch (error) {

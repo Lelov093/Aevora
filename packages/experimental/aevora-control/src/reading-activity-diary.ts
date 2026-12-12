@@ -10,6 +10,10 @@ export const ACTIVITY_READING = 'plugin:aevora-control/activity-reading' as cons
 export const activityReading = z.object({
   activityId: z.uuid(), occurrence: z.iso.datetime(), startedAfterSeq: z.int().nonnegative(),
   readAt: z.iso.datetime(), source: z.url({ protocol: /^https?$/ }), excerpt: z.string().trim().min(1).max(512),
+  research: z.strictObject({
+    question: z.string().min(1).max(512), keyword: z.string().max(120), condition: z.string().max(300),
+    offset: z.int().nonnegative(), matched: z.boolean(),
+  }).optional(),
 })
 
 declare module '@deepseek-ai/dsh-session/types' {
@@ -60,6 +64,6 @@ export async function saveActivityReading(ctx: Context, session: Session, readin
   }
   seq ??= appendPluginRecord(session, ACTIVITY_READING, data)
   if (!await sessions.flush(session)) throw new Error('Could not confirm the saved reading in the original companion chat')
-  ctx.emit('aevora/activity-reading-saved', session, seq, data.startedAfterSeq)
+  if (!data.research) ctx.emit('aevora/activity-reading-saved', session, seq, data.startedAfterSeq)
   return seq
 }

@@ -31,6 +31,7 @@ function retainedReading(result: SessionEvent) {
   const record = pluginRecordOf(result)
   if (record?.type !== ACTIVITY_READING) return
   const reading = activityReading.parse(record.data)
+  if (reading.research) return
   return { body: reading.excerpt, url: reading.source, readAt: reading.readAt }
 }
 
@@ -59,6 +60,27 @@ export function diaryDay(date: Date): string {
 }
 
 function callKey(turn: number, step: number, id: string) { return JSON.stringify([turn, step, id]) }
+
+/**
+ * Collect the same two kinds of receipt as the diary, including only visible, successful fetches.
+ * @param events - Eligible original chat events, in order.
+ * @returns Reading details indexed by receipt sequence.
+ */
+export function savedReadings(events: readonly SessionEvent[]) {
+  const calls = new Map<string, Call>()
+  const readings = new Map<number, { url: string; readAt: string; body: string }>()
+  for (const event of events) {
+    if (event.type === 'tool/call') {
+      calls.set(callKey(event.data.turn, event.data.step, event.data.callId), event)
+      continue
+    }
+    const reading = event.type === 'tool/result' && event.surfaceOp === 'append'
+      ? fetchedPage(event, calls.get(callKey(event.data.turn, event.data.step, event.data.message.toolCallId)))
+      : retainedReading(event)
+    if (reading) readings.set(event.seq, reading)
+  }
+  return readings
+}
 
 /**
  * Read evidenced experiences for a day or recover the exact events cited by an existing entry.

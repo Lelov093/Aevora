@@ -7,6 +7,7 @@ import type { SpeechStreamLimits } from '@deepseek-ai/dsh-experimental-api-speec
 import { RecordingError, audioBase64 } from './audio.ts'
 import { PcmCapture, PcmCaptureFailure } from './pcm-capture.ts'
 import type { PcmInput } from './pcm-timeline.ts'
+import type { RecognitionReceipt } from './recognition-usage.ts'
 
 /** Preview state carries no raw audio and is never persisted. */
 export interface LiveSnapshot {
@@ -167,15 +168,18 @@ export class LiveRecognition {
   /** Begin a physical non-reconnecting task from a user gesture.
    * @param selection - snapshot of the chosen provider and language.
    * @param sampleRate - advertised input format.
+   * @param report - Optional terminal receipt for this request, excluding capture setup.
    */
-  start(selection: SpeechSelection, sampleRate: number): void {
+  start(selection: SpeechSelection, sampleRate: number, report?: (value: RecognitionReceipt) => void): void {
     if (this.run) throw new Error('Live recognition is already started')
     this.sampleRate = sampleRate
     this.run = (async () => {
+      let requestedAt: number | undefined
       try {
         await this.capture.prepare(sampleRate)
         this.abort.signal.throwIfAborted()
         this.streamRequested = true
+        requestedAt = performance.now()
         const handle = this.remote.stream(selection, this.abort.signal)
         this.handle = handle
         let ready = false, done = false
@@ -228,6 +232,11 @@ export class LiveRecognition {
       } catch (error) { this.fail(error) }
       finally {
         clearTimeout(this.timer); clearTimeout(this.creditTimer)
+        if (requestedAt !== undefined && report) {
+          const { phase, reason, usage } = this.snapshot
+          report({ provider: selection.providerId, status: phase === 'done' ? 'completed' : phase === 'failed' ? 'failed' : 'cancelled',
+            reason, usage, durationMs: Math.round(performance.now() - requestedAt) })
+        }
         try { if (!this.mode || this.snapshot.phase !== 'done') await this.capture.dispose() } finally { this.released() }
       }
     })()

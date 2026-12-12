@@ -5,7 +5,7 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
-  "include": ["src/context-terms.ts", "src/personal-sources.ts", "src/pet-binding.ts", "src/preference-feedback.ts", "src/memory-dream.ts", "src/qq-*.ts", "src/reading-activity*.ts", "src/reading-share.ts", "src/research-experience.ts", "src/tool-experience.ts", "src/work-method.ts", "src/companion-diary.ts", "src/diary-*.ts", "src/companion-draft-execution.ts", "src/companion-exploration.ts", "src/companion-grants.ts", "src/companion-message-context.ts", "src/companion-message-delivery.ts", "src/companion-message.ts", "src/companion-search-turn.ts", "src/douyin-browser.ts", "src/douyin-favorite.ts", "src/douyin-read.ts", "src/douyin-share-correction.ts", "src/douyin-share-record.ts", "src/index.ts", "src/key-frame-receipt.ts", "src/key-frame-retention.ts", "src/observation.ts", "src/observation-access.ts", "src/observation-sharing.ts", "src/text-companionship.ts", "src/window-observation.ts", "src/window-observation-context.ts"],
+  "include": ["src/mission*.ts", "src/context-terms.ts", "src/personal-sources.ts", "src/pet-binding.ts", "src/preference-feedback.ts", "src/recall-preview.ts", "src/memory-dream.ts", "src/qq-*.ts", "src/reading-activity*.ts", "src/topic-research.ts", "src/reading-inbox.ts", "src/reading-share.ts", "src/reading-share-review.ts", "src/research-experience.ts", "src/tool-experience.ts", "src/growth.ts", "src/growth-types.ts", "src/usage*.ts", "src/work-method.ts", "src/companion-activity*.ts", "src/companion-diary.ts", "src/diary-*.ts", "src/companion-draft-execution.ts", "src/companion-exploration.ts", "src/companion-grants.ts", "src/companion-message-context.ts", "src/companion-message-delivery.ts", "src/companion-message.ts", "src/companion-search-turn.ts", "src/douyin-browser.ts", "src/douyin-favorite.ts", "src/douyin-read.ts", "src/douyin-share-correction.ts", "src/douyin-share-record.ts", "src/index.ts", "src/key-frame-receipt.ts", "src/key-frame-retention.ts", "src/observation.ts", "src/observation-access.ts", "src/observation-sharing.ts", "src/text-companionship.ts", "src/window-observation.ts", "src/window-observation-context.ts"],
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../../api/session-controller/tsconfig.host.json" },
@@ -19,6 +19,7 @@
     { "path": "../../core/tools" },
     { "path": "../../deliverables/tool-present" },
     { "path": "../../fs/fs" },
+    { "path": "../../goal/goal" },
     { "path": "../../interaction/commands" },
     { "path": "../aevora-identity/tsconfig.host.json" },
     { "path": "../aevora-web-observation" },
@@ -37,6 +38,7 @@
     { "path": "../../speech/text-to-speech" },
     { "path": "../../settings/settings" },
     { "path": "../../storage/storage-domain" },
+    { "path": "../../subagent/subagent" },
     { "path": "../../util/brand" },
     { "path": "../../typert/protocol" },
     { "path": "../../../vendor/schemastery" }

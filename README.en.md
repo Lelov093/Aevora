@@ -1,78 +1,148 @@
 # Aevora
 
-[简体中文](README.md) | English
+[简体中文](README.md) · English
 
-Aevora is a personal AI companion for Windows. It keeps its identity, confirmed memories, and activity settings in a local profile. Choose the model for each conversation, decide which workspace tools it can use, and grant permission for reading, sharing, or connecting to external services.
+Aevora is a desktop AI companion for Windows. Chat, work with files, schedule reading and pick up a task the next day in the same workspace. Your local profile holds the character, conversations, memories and task progress. You choose the chat model, either through a cloud provider or a local inference server you run.
 
-## Features
+[Install and start](#install-and-start) · [Configure a model](#configure-a-model) · [Companion features](#companion-features) · [Optional services](#optional-services) · [Back up and update](#back-up-and-update) · [Project structure](#project-structure) · [Troubleshooting](#troubleshooting)
 
-| Feature | Where to start |
+## Find your way around
+
+| What you want to do | Where to start |
 | --- | --- |
-| Chat and identity | Edit the companion's identity, style, and boundaries in **Settings → Aevora role card**. New conversations capture the active revision. |
-| Memory and task follow-up | Manage confirmed memories and revise or forget preferences. Ask for progress on a saved task when the record applies to the conversation. |
-| Conscious Ocean | Review session playback, recall sources, and the actual input sent to a model. |
-| Desktop companion and diary | Manage the desktop companion, diary, and reading in **Plugins → Aevora**. Diary entries can retain their sources. Select a paragraph to follow up in its original conversation. |
-| Dictation and voice | Dictate locally with SenseVoice. Live voice can use separate recognition and speech synthesis services. |
-| Reading, search, and QQ | Schedule reading or configure search. Manage QQ Bot and authorized conversations under **Companion → External connections**. |
+| Personalize the companion | Open **Settings → Aevora role card** to set an identity, tone and limits. New chats use the active version. Existing chats keep the version captured when they were created. Review, revise or forget preferences in Memory. |
+| Understand a reply | Select a request in **Cognitive Space** to see its sources, why memories were recalled and what reached the model. Preview how a change might affect future requests. Historical requests stay intact. |
+| Pick up unfinished work | Go to **Companion → Companion activity** to return to the original chat for a question, a reading discovery or a long-term goal. **Entries** shows what a diary entry drew on. |
+| Control interruptions | Under **Companion → Desktop companion**, manage proactive messages, spoken announcements and background reading separately. Quiet the companion while you work and restore the notifications you want later. |
+| Personalize the workspace | Choose Spring Cel, Dusk Rain Glass, Cloud Whale Route or another theme in **Settings → Appearance**. Your workspaces, chats and settings carry across themes. |
 
-## Build and start from source
+## Install and start
 
-Use Windows x64, Git, Node.js **24.9 or newer**, and pnpm **11.28.5**. Check with `pnpm --version`. If you need this version, install it with `npm install --global pnpm@11.28.5`. Use a short, separate checkout path. The first install and launch need access to dependency sources for the pinned npm packages and Desktop runtime resources.
+This repository contains the source for the Windows x64 desktop app. You need Git, Node.js **24.9.0 or later** and pnpm **11.28.5**. The instructions below use PowerShell and work with Node.js 24.11.1. Allow disk space and internet access for dependencies and first-launch downloads. Cloud services require credentials. Local chat requires a separate inference server and model.
 
-Run these commands in PowerShell.
+Choose a short, writable parent directory. Check the tools below. If pnpm is missing, you can install it with `npm install --global pnpm@11.28.5`.
+
+```powershell
+git --version
+node --version
+pnpm --version
+```
+
+**Clone with Git.** The build reads the current commit ID. GitHub's Download ZIP omits this information.
 
 ```powershell
 git clone https://github.com/Lelov093/Aevora.git
-cd Aevora
+Set-Location Aevora
 pnpm install --frozen-lockfile
 pnpm run build
 .\Start.cmd --init
 .\Start.cmd
 ```
 
-`Start.cmd --init` creates a local profile for this checkout and can be run again. Double-click [Start.cmd](Start.cmd) to open the app and [Stop.cmd](Stop.cmd) to quit. Both accept `--check`.
+Run one command at a time and resolve any errors before continuing. The initialization step creates a profile for the new checkout. Keep the terminal open while the desktop runtime is prepared. On subsequent days, double-click [Start.cmd](Start.cmd) to open the app or bring its existing window forward. Double-click [Stop.cmd](Stop.cmd) to quit normally. Confirm in the app if a task is still running.
 
-## Configure your first conversation
+## Configure a model
 
-1. Open **Settings → Models**. Choose DeepSeek or add an OpenAI-compatible provider.
-2. Enter the provider's API base URL, model ID, and API key where required. For a local model, start its compatible inference server and use its actual URL and model ID.
-3. Save and select a model for the conversation. Start a new conversation and send a short message to confirm that it works. Workspace tools follow the active permission settings.
+You only need one working model to chat. Open **Settings → Models** and choose the setup that matches your service.
 
-Manage credentials in the app settings. Chat requests send the assembled context to the selected model provider.
+| Service | What to configure |
+| --- | --- |
+| DeepSeek | Edit DeepSeek, enter your API key and save. For the official service, keep the default model list and `https://api.deepseek.com/anthropic`. This adapter uses Anthropic Messages. |
+| Another listed provider | Choose **Add model provider → Third-party model provider**, select a service, enter its credentials and save. |
+| A self-hosted or compatible API | Start the server first. Under **Add model provider → Custom model API**, enter a unique provider ID, display name, base URL and any required key. Choose the matching protocol from OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. Fetch available models or add at least one model ID manually. |
 
-## Configure optional features
+Suppose your server accepts requests at `http://127.0.0.1:8000/v1/chat/completions` and advertises a model named `my-chat`. Use the values below as an example, substituting the actual address and model ID.
+
+| Field | Example |
+| --- | --- |
+| Provider ID | `local-chat`. Start with a lowercase letter, then use lowercase letters, digits or hyphens. |
+| Display name | Local assistant |
+| API protocol | OpenAI Chat Completions |
+| Base URL | `http://127.0.0.1:8000/v1`. Omit the trailing `/chat/completions`. |
+| Model ID | `my-chat` |
+
+Save, create a chat, select the model and send a short greeting. Once it replies, grant access to workspace files, shell commands or the web as needed. Cloud model requests may incur charges.
+
+## Companion features
+
+Manage the diary, reading, QQ and related features under **Plugins → Aevora**. After enabling a feature, select the sources, conversations and actions it may use.
+
+### Reading and topic research
+
+- **Reading schedule** — Open **Companion → Entries → Reading schedule**. Set a topic or starting page, time, number of attempts and sharing preference. Configure web search for further exploration. Background diary writing has its own permission.
+- **Topic research** — In **Topic research** on the same page, enter a question, approved public HTTPS pages, a check interval, an end time and an attempt limit. The companion reads those pages in rotation, anonymously, and saves excerpts and their sources. It skips redirects and uses neither search nor a model for these checks. Failed attempts count toward the limit. Checks stop at the deadline or when the allowance runs out.
+- **Share inbox** — Open **Companion → Share inbox** to find a missed notification. A discovery counts as opened once the original message is located. If delivery needs review, check that message before deciding what to do.
+
+### Continue a goal over several days
+
+For example, you can ask the companion to organize notes from two meetings and independently check for omissions.
+
+1. Under **Companion → Companion activity → Long-term goals**, choose **New goal**. Select a workspace, describe the goal and completion criteria, record progress, dependencies and the next step, then create the task chat.
+2. Enter one approved item per line. Specify the expected output, token limit and timeout separately for **Organize** and **Independent check**.
+3. Choose **Review and delegate**. Verify the instructions and numbered material before running either task or both. Each task can call the selected model once. It receives only its own instructions and the numbered material. It cannot read chat history, private memories, files or the web.
+4. Return to the original task, open the deliverables and check the results. You can pause, continue or mark the goal complete. Continuing restores the card controls. A new model request needs an explicit delegation.
+
+### Growth and usage
+
+**Companion → Growth** shows the built-in technical source verification method and work methods extracted from your chats. Reserve an idle chat for a one-turn trial. Its next ordinary message consumes the reservation even if it falls outside the method's scope. Record your rating afterwards. You can adopt, pause or restore the technical research method. A trial grants no additional permissions and does not activate a method permanently.
+
+**Companion → Usage and speed** breaks down attempts across the chat, subtasks and auxiliary calls. It shows known token counts, timings and cost estimates where usage and prices are available. Check the provider's bill for missing charges or usage.
+
+## Optional services
 
 | Feature | Setup |
 | --- | --- |
-| Local dictation | Select SenseVoice in the voice settings, prepare the model as prompted, and grant microphone access. Use the microphone next to the input box when ready. |
-| Live voice | Choose recognition and synthesis services independently in **Settings → Voice**. Online services have their own credentials and process audio or text for synthesis. |
-| Companion reading and search | Enable reading in **Plugins → Aevora**, then set a topic, starting page, and frequency in the companion's reading settings. Configure and select a provider in **Settings → Web search** when needed. |
-| QQ Bot | Enable QQ Bot in **Plugins → Aevora**. Enter the official bot's AppID and AppSecret under **Companion → External connections**. Add conversations by pairing code or OpenID and set participation for each one. For QQ video decoding, put FFmpeg on PATH or point `AEVORA_QQ_FFMPEG` to `ffmpeg.exe`. |
+| Local dictation | Select local SenseVoice in **Settings → Voice**, prepare the recognition model and allow microphone access. Start dictation next to the message input once the model is ready. |
+| Voice conversations | Configure speech recognition and synthesis separately in Voice settings. Supply each service's credentials as needed. Check recording and playback separately. Restoring desktop notifications leaves the microphone off if it was off. |
+| Web search | Choose a service under **Settings → Web search**, enter its credentials and save. Searches may incur charges. |
+| QQ Bot | Enable QQ under **Plugins → Aevora**. Enter the official bot's AppID and AppSecret under **Companion → External connections**. Add conversations by pairing code or OpenID and set permissions for each. For video decoding, put FFmpeg on PATH or set `AEVORA_QQ_FFMPEG` to the full path of `ffmpeg.exe` before launch. |
 
-## Local data
+**Where data goes** — The app stores conversations and settings locally. The selected model receives the context assembled for a request, which can include memories, selected file content and tool outputs. Online speech, search or QQ services process the relevant audio, text, queries or messages. Manage secrets in the app and remove sensitive information from screenshots and logs before sharing them.
 
-The checkout's `.desktop-build/final-acceptance-home` contains the profile, sessions, and local storage. Electron data lives in `.desktop-build/final-acceptance-user-data`. Keep using the same checkout and launch entry to retain your configuration. To make a backup, quit with `Stop.cmd` and copy both directories.
+## Back up and update
 
-## Architecture and technology
+Keep using the same checkout. Quit with `Stop.cmd` and verify the app has stopped. Back up both directories together outside the repository and treat the backup as private.
+
+| Path relative to the repository | Contents |
+| --- | --- |
+| `.desktop-build/final-acceptance-home` | Profile, sessions, plugin storage and local models |
+| `.desktop-build/final-acceptance-user-data` | Electron user data and interface state |
+
+Use the following commands after backing up a checkout with no local source edits. If Git reports conflicts or diverging branches, preserve your changes and review the differences before proceeding.
+
+```powershell
+.\Stop.cmd --check
+git pull --ff-only
+pnpm install --frozen-lockfile
+pnpm run build
+.\Start.cmd
+```
+
+The `--check` option only inspects the launcher and instance state. Updates reuse the existing profile. Skip initialization on updates. If a profile appears incomplete despite existing data, check the checkout path and your backup before changing any files.
+
+## Project structure
+
+Aevora uses TypeScript, Node.js and pnpm workspaces. Electron hosts the desktop windows. React and Vite power the interface. The host composes plugins through Cordis and uses DeepSeek Harness for sessions, model calls, context assembly, tool permissions and storage.
 
 | Directory | Responsibility |
 | --- | --- |
-| [apps/desktop](apps/desktop) | Electron shell, windows, tray, and the local profile's startup and shutdown. |
-| [apps/desktop-host](apps/desktop-host) and [apps/cli](apps/cli) | Start the Cordis plugin composition and local Host. The Host owns sessions, permissions, model requests, and tool calls. |
-| [apps/web](apps/web) and [packages/client](packages/client) | Build the workspace and its interactions with React and Vite. |
-| [packages/experimental](packages/experimental) | Aevora's identity, Memory, Conscious Ocean, desktop companion, and external connections. |
-
-Aevora uses TypeScript, Node.js, Electron, and pnpm. It provides its own identity and interactions and reuses DeepSeek Harness for Session, Agent Loop, Context Packing, and Storage Domain.
+| [apps/desktop](apps/desktop) | Windows, tray, desktop companion, startup and shutdown |
+| [apps/desktop-host](apps/desktop-host) · [apps/cli](apps/cli) | Local profile, host startup and plugin composition |
+| [apps/web](apps/web) · [packages/client](packages/client) | Chat workspace, sidebar, themes, settings and shared components |
+| [Companion controls](packages/experimental/aevora-control) · [Identity](packages/experimental/aevora-identity) | Activity, reading, growth, long-term goals, external connections and role versions |
+| [Memory](packages/experimental/memory) · [Cognitive Space](packages/experimental/conscious-ocean) | Memory revisions, recall, request sources and impact previews |
+| [Models](packages/llm) · [Sessions](packages/session) · [Storage](packages/storage) | Model adapters, session events and persistence |
 
 ## Troubleshooting
 
-| Symptom | What to check |
+| Symptom | First checks |
 | --- | --- |
-| Startup reports missing build artifacts | Run `pnpm run build` in the same checkout, then run `Start.cmd --init`. |
-| First launch takes time | Keep the launch terminal open while it prepares the pinned Desktop runtime. |
-| Model returns an authentication or quota error | Check the selected provider, endpoint, model ID, key, and provider quota. |
-| The microphone works but dictation is unavailable | Check the recognizer's model status and microphone permissions in the voice settings. |
+| `git rev-parse HEAD` fails during the build | Run `git status` in the repository root. If the source came from a ZIP archive, clone with Git into a new directory. |
+| The launcher reports a missing artifact or profile | Run `.\Start.cmd --check`. Verify the install and build completed in this directory. A fresh checkout also needs `.\Start.cmd --init` once. |
+| The first launch takes time | Keep the terminal open. If a download fails, check access to the dependency registry and runtime download hosts before retrying. |
+| A model returns 401, 404 or cannot connect | Check the API key and permissions, protocol and base URL, model ID, local server process and listening port. |
+| Reading is enabled but nothing appears | Review permissions, next run, remaining attempts, sharing mode, quiet settings and the share inbox. |
 
-## Origins and licensing
+## Credits and license
 
-Aevora builds on DeepSeek Harness and Cordis. The upstream license and third-party notices accompany the source. [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+Aevora builds on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and Cordis. See the [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

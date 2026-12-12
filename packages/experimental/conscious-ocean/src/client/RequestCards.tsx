@@ -88,10 +88,12 @@ function adapterReceipts(call: Call) {
   return 'adapter' in call ? (Array.isArray(call.adapter) ? call.adapter : 'input' in call.adapter ? [call.adapter] : []) : []
 }
 
-/** @param call - Permission-filtered request. @returns The same evidence and message order used in the sent reader. */
-export function readSentSnapshot(call: Call | undefined) {
+/** @param call - Permission-filtered request. @param cutoff - Last Session event visible to a step inspector.
+ * @returns The same evidence and message order used in the sent reader.
+ */
+export function readSentSnapshot(call: Call | undefined, cutoff?: number) {
   if (!call || !('input' in call)) return undefined
-  const receipt=adapterReceipts(call).at(-1)
+  const receipt=adapterReceipts(call).findLast(r=>cutoff===undefined || r.eventSeq<=cutoff)
   const input=receipt?.input ?? call.input
   return {input,receipt,messages:readMessages(input),tools:input.tools?.length??0,hasSystemField:'system' in input && input.system!==undefined}
 }
@@ -338,7 +340,7 @@ export function RequestCards({ t, page, go, rows, row, call, messages, steps, po
   }) : []
   const toolLinks = toolResult && relatedInputs.length !== 1 ? [] : relatedInputs
   const body = message ? messageBody(message) : ''
-  const excerpt = source?.status === 'located' && source.start !== undefined && source.end !== undefined && !message?.sources?.some(s => s.status === 'withheld') ? body.slice(source.start, source.end) : undefined
+  const excerpt = source?.status === 'located' && source.start !== undefined && source.end !== undefined ? body.slice(source.start, source.end) : undefined
   const system = input && 'system' in input ? input.system : undefined
   const title = page.kind === 'input' || page.kind === 'source' ? t('inputNumber', { n: page.index + 1 }) : label
   const text = page.kind === 'settings' ? system : page.kind === 'result' && !resultHidden && result && 'output' in result && Array.isArray(result.output) ? result.output.map(b => textBlock(b) ?? json(b)).join('\n\n') : excerpt ?? body

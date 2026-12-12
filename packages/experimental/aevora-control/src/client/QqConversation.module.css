@@ -1,27 +1,7 @@
 /* QQ settings and the recipient's conversation share the companion palette. */
-.action, .trigger, .menu button, .field {
-  box-sizing: border-box; appearance: none; font: inherit; color: var(--aevora-ink, #202a50);
-  max-inline-size: 100%; min-inline-size: 0;
-}
-.action, .trigger, .menu button {
-  cursor: pointer; border-radius: 12px; border: 1px solid var(--aevora-border-soft, #cbdcd5);
-  background: var(--aevora-surface-soft, #ecf9f6); padding: 6px 12px;
-}
-.action { width: fit-content; white-space: normal; overflow-wrap: anywhere; }
-.action:hover, .trigger:hover, .menu button:hover, .menu button[data-chosen="true"] { background: var(--aevora-surface-mint, #daf5ea); }
-.action:focus-visible, .trigger:focus-visible, .menu button:focus-visible, .field:focus-visible { outline: 2px solid var(--aevora-accent, #417469); outline-offset: 2px; }
-.action:disabled, .field:disabled, .trigger:disabled { opacity: .55; cursor: default; }
-.field { width: 100%; border-radius: 12px; border: 1px solid var(--aevora-border-soft, #cbdcd5); background: var(--aevora-surface-soft, #ecf9f6); padding: 8px 12px; }
 .settingsGroup { min-inline-size: 0; margin: 0; padding: 12px; border: 1px solid var(--aevora-border-soft, #c0d9d9); border-radius: 12px; background: var(--aevora-surface-reading, #fffefd); }
 .settingsGroup legend { padding-inline: 4px; }
-.field[type="number"] { appearance: textfield; }
-.field::-webkit-inner-spin-button, .field::-webkit-outer-spin-button { appearance: none; }
-.choice { display: grid; gap: 5px; width: min(100%, 30rem); min-width: 0; }
-.trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: start; }
-.trigger span, .binding { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trigger i { flex: none; width: .45em; height: .45em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-.menu { display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; max-height: 14rem; overflow: auto; padding: 5px; border: 1px solid var(--aevora-border-soft, #cbdcd5); border-radius: 12px; background: var(--aevora-surface-reading, #fffefd); }
-.menu button { text-align: start; background: transparent; border: none; overflow-wrap: anywhere; }
+.binding { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader { box-sizing: border-box; display: grid; gap: 15px; grid-template-columns: minmax(0,1fr); min-width: 0; width: 100%; padding: clamp(12px,3vw,24px); border-radius: 18px; border: 1px solid var(--aevora-border-soft, #cbdcd5); color: var(--aevora-ink, #202a50); background: var(--aevora-surface-reading, #fffefd); }
 .reader h1, .reader h3, .reader p { margin: 0; overflow-wrap: anywhere; }
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }

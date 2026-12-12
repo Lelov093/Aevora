@@ -16,13 +16,14 @@ import css from './OceanTab.module.css'
 type Translate = ConsciousOceanProps['t']
 interface ObjectDetailsProps {
   references?: import('react').ReactNode
+  explanation?: import('react').ReactNode
   t:Translate; visibleRecord:OceanDescriptor|undefined; full:DisplayProjection|undefined; inspectorEvent:ActivationTraceEvent|undefined
   submissionConfirmed:boolean; sessionKey:string|undefined; request:RequestNavigation; historyComplete:boolean
   go:(route:InspectorRoute)=>void; locate:(id:string)=>void; enter:(id:string)=>void
   selectEvent:(event:PackingStep)=>void; sceneName:(id:string)=>string|undefined; statusKey:ConsciousOceanKey; emptyModeText:string|undefined
 }
 /** @param props - Selected object, request evidence and the existing navigation handlers. @returns Object text, evidence and related readings. */
-export function ObjectInspector({t,references,visibleRecord,full,inspectorEvent,submissionConfirmed,sessionKey,request,historyComplete,go,locate,enter,selectEvent,sceneName,statusKey,emptyModeText}:ObjectDetailsProps) {
+export function ObjectInspector({t,explanation,references,visibleRecord,full,inspectorEvent,submissionConfirmed,sessionKey,request,historyComplete,go,locate,enter,selectEvent,sceneName,statusKey,emptyModeText}:ObjectDetailsProps) {
   const { row,events,messages,durable,cutoff,shownEvent } = request
   const fragment = visibleRecord?.kind==='fragment' ? visibleRecord.id : undefined
   const inputIndex = fragment && (cutoff===undefined || (row && row.seq<=cutoff)) ? messages.findIndex(m=>{
@@ -30,10 +31,11 @@ export function ObjectInspector({t,references,visibleRecord,full,inspectorEvent,
     return Array.isArray(ids) && ids.includes(fragment)
   }) : -1
   const linkedMessage=messages[inputIndex]
-  const linkedSource=linkedMessage?.sources?.find(s=>visibleRecord?.kind==='fragment'&&visibleRecord.item.sourceRefs.some(id=>id===s.id))
+  const linkedSource=linkedMessage?.sources?.find(s=>s.fragmentId===fragment)
+    ?? linkedMessage?.sources?.find(s=>visibleRecord?.kind==='fragment'&&visibleRecord.item.sourceRefs.some(id=>id===s.id))
   const block=linkedMessage?.content[0]
   const linkedBody=block && typeof block==='object' && 'text' in block && typeof block.text==='string' ? block.text : undefined
-  const fragmentText=linkedBody && linkedSource?.status==='located' && !linkedMessage?.sources?.some(s=>s.status==='withheld')
+  const fragmentText=linkedBody && linkedSource?.status==='located'
     && linkedSource.start!==undefined && linkedSource.end!==undefined ? linkedBody.slice(linkedSource.start,linkedSource.end) : undefined
   const attachedText = useMemo(() => {
     const attachment = fragment && events.findLast(e => e.eventSeq <= (shownEvent ?? -1) && e.attached?.includes(fragment))
@@ -60,6 +62,7 @@ export function ObjectInspector({t,references,visibleRecord,full,inspectorEvent,
             </OceanDisclosure>
           </>}
         </>}
+        {explanation}
         {fragment && sessionKey && <div className={css['object-call']}>
           {inputIndex>=0 ? <><p>{(fragmentText ?? attachedText?.text)?.slice(0,240) ?? t(linkedSource?.status==='withheld'?'hiddenContent':'sourceMissing')}</p>
           <button type="button" onClick={()=>go({kind:'input',index:inputIndex})}>{t('linkedInput')} · {inputIndex+1}</button>{linkedSource && linkedMessage?.sources && linkedSource.status!=='withheld' && <button type="button" onClick={()=>go({kind:'source',index:inputIndex,source:linkedMessage.sources!.indexOf(linkedSource)})}>{t('sourceRecord')}</button>}</> : <>{attachedText?.text && <p>{attachedText.text}</p>}<small>{t(attachedText?.withheld ? 'hiddenContent' : attachedText?.text ? 'packingAttached' : 'sourcePositionMissing')}</small></>}

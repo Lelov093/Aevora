@@ -7,35 +7,28 @@
  */
 
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
-import { AEVORA_TOKENS } from './aevora.ts'
-import { AZURE_BLOOM_TOKENS } from './azure-bloom.ts'
+import { BUILTIN_PALETTES } from './builtin-themes.ts'
 import {
   DEFAULT_FONT_SIZES, DEFAULT_PREFERENCE, FONT_ROLES, FONT_SIZE_SPECS, fontFamilyVariable, normalizeFontFamily,
   type FontFamilies, type FontSizes, type ThemePreference,
 } from './theme-settings.ts'
 
-const LIGHT_BACKGROUND = '#fff'
-const DARK_BACKGROUND = '#151517'
+function paletteStyle(id: keyof typeof BUILTIN_PALETTES): string {
+  const { colorScheme, background, tokens } = BUILTIN_PALETTES[id]
+  const canvas = `:root{color-scheme:${colorScheme}}body{background-color:${background};--dsh-boot-bg:${background}}`
+  const serialized = Object.entries(tokens).map(([name, value]) => `${name}:${value}`).join(';')
+  return serialized === '' ? canvas : `${canvas}body[data-ds-theme="${id}"]{${serialized}}`
+}
 
-/** CSS that colors the document canvas before any script executes. */
 function bootThemeStyle(preference: ThemePreference): string {
-  const tokens = preference === 'azure-bloom'
-    ? AZURE_BLOOM_TOKENS
-    : preference === 'aevora' ? AEVORA_TOKENS : undefined
-  if (tokens !== undefined) {
-    const background = tokens['--aevora-surface-reading'] ?? '#f6fbff'
-    const serialized = Object.entries(tokens).map(([name, value]) => `${name}:${value}`).join(';')
-    return `:root{color-scheme:light}body{background-color:${background};--dsh-boot-bg:${background}}body[data-ds-theme="${preference}"]{${serialized}}`
-  }
-  const light = `:root{color-scheme:light}body{background-color:${LIGHT_BACKGROUND};--dsh-boot-bg:${LIGHT_BACKGROUND}}`
-  const dark = `:root{color-scheme:dark}body{background-color:${DARK_BACKGROUND};--dsh-boot-bg:${DARK_BACKGROUND}}`
-  if (preference === 'light') return light
-  if (preference === 'dark') return dark
-  return `${light}@media(prefers-color-scheme:dark){${dark}}`
+  return preference === 'system'
+    ? `${paletteStyle('light')}@media(prefers-color-scheme:dark){${paletteStyle('dark')}}`
+    : paletteStyle(preference)
 }
 
 /** Build the body script that installs the palette selector and font variables. */
 function bootThemeBodyScript(preference: ThemePreference, fontSizes: FontSizes, fontFamilies: FontFamilies): string {
+  const source = preference === 'system' ? preference : BUILTIN_PALETTES[preference].colorScheme
   const sizes = FONT_ROLES.map(role =>
     `\n  document.body.style.setProperty(${JSON.stringify(FONT_SIZE_SPECS[role].variable)}, ${JSON.stringify(`${fontSizes[role]}px`)})`).join('')
   const families = FONT_ROLES.flatMap((kind) => {
@@ -44,12 +37,12 @@ function bootThemeBodyScript(preference: ThemePreference, fontSizes: FontSizes, 
   }).join('')
   return `(() => {
   const preference = ${JSON.stringify(preference)}
-  const systemDark = preference === 'system'
+  const source = ${JSON.stringify(source)}
+  const dark = source === 'dark' || (source === 'system'
     && typeof matchMedia !== 'undefined'
-    && matchMedia('(prefers-color-scheme: dark)').matches
-  const dark = preference === 'dark' || systemDark
-  document.documentElement.dataset.dsThemeSource = preference === 'azure-bloom' || preference === 'aevora' ? 'light' : preference
-  document.body.dataset.dsTheme = preference
+    && matchMedia('(prefers-color-scheme: dark)').matches)
+  document.documentElement.dataset.dsThemeSource = source
+  document.body.dataset.dsTheme = source === 'system' ? (dark ? 'dark' : 'light') : preference
   document.body.toggleAttribute('data-ds-dark-theme', dark)${sizes}${families}
 })()`
 }

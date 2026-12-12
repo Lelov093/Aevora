@@ -22,7 +22,7 @@ import { activationTraceSchema, contextManifestSchema } from './schema.ts'
 import { memoryRelationId } from './memory-world.ts'
 import { compileContextManifest } from './context-compiler.ts'
 import { TASK_CONTINUATION_GUIDANCE, recallLimitsSchema, requestMatcher, walkMemoryRelations, type RecallLimits, type RecallQueryMessage } from './associative-recall.ts'
-import type { EpisodeContextCandidate } from './episode-context.ts'
+import { recallKey, type EpisodeContextCandidate } from './episode-context.ts'
 
 /** Input frame for deterministic confirmed-Memory candidate selection. */
 export interface DeterministicMemoryActivationRequest {
@@ -104,6 +104,34 @@ function estimateMemoryTokens(item: MemoryItem): number {
 function scopeMatches(item: MemoryItem, scope: MemoryScope): boolean {
   if (item.scope.kind === 'user' || scope.kind === 'user') return item.scope.kind === scope.kind
   return item.scope.id === scope.id
+}
+
+/**
+ * @param item - Current record from the complete Memory snapshot.
+ * @param scope - Owner of the request.
+ * @param time - Evaluation time in milliseconds.
+ * @param minimum - Minimum recall accessibility, when configured.
+ * @returns The reason a record is unavailable to selection and automatic history, if any.
+ */
+export function memoryUnavailable(item: MemoryItem, scope: MemoryScope, time: number, minimum?: number) {
+  if (item.admissionState !== 'accepted') return 'memory-not-accepted'
+  if (item.recallState !== 'enabled') return 'memory-forgotten'
+  if (item.deletionState !== 'active') return 'memory-not-active'
+  const validity = memoryValidityAt(item, time)
+  if (validity !== 'current') return `memory-${validity}`
+  if (!scopeMatches(item, scope)) return 'scope-mismatch'
+  if (minimum !== undefined && memoryRecallabilityAt(item, time) < minimum) return 'memory-faded'
+  return undefined
+}
+
+function latestBySource<T extends { readonly revision: number }>(items: readonly T[], key: (item: T) => string) {
+  const latest = new Map<string, T>()
+  for (const item of items) {
+    const id = key(item)
+    const previous = latest.get(id)
+    if (!previous || previous.revision < item.revision) latest.set(id, item)
+  }
+  return latest
 }
 
 function compareCandidates(left: Candidate, right: Candidate, policy: MemoryAccessibilityPolicy): number {
@@ -189,12 +217,12 @@ export function prepareDeterministicMemoryActivation(
   const requestKind = request.requestKind ?? 'main'
   const estimate = request.estimateTokens ?? estimateMemoryTokens
   const allowedKinds = request.allowedKinds === undefined ? undefined : new Set(request.allowedKinds)
-  const all = request.eligibleItems ?? provider.list({ includeForgotten: true })
-  const byId = new Map(all.map(item => [String(item.memoryId), item]))
-  const episodes = request.episodes ?? []
+  const byId = latestBySource(request.eligibleItems ?? provider.list({ includeForgotten: true }), item => item.memoryId)
+  const all = [...byId.values()]
+  const episodes = [...latestBySource(request.episodes ?? [], episode => recallKey(episode.sourceId, episode.diary)).values()]
   const limits = recallLimitsSchema.parse(request.recallLimits ?? {})
   const query = request.queryMessages
-  const match = requestMatcher(query ?? [])
+  const match = requestMatcher(query ?? [], all, time)
   const events: ActivationTraceEvent[] = [
     event(traceId, 1, time, 'activation.started', policyVersion, [], {
       data: { requestKind, budgetTokens: request.budgetTokens, ...policyData(accessibilityPolicy) },
@@ -206,26 +234,11 @@ export function prepareDeterministicMemoryActivation(
   const eligible: Candidate[] = []
   let sequence = events.length
   function denial(item: MemoryItem) {
-    const effectiveValidity = memoryValidityAt(item, time)
-    const recallability = memoryRecallabilityAt(item, time)
-    return item.admissionState !== 'accepted'
-      ? 'memory-not-accepted'
-      : item.recallState !== 'enabled'
-        ? 'memory-forgotten'
-        : item.deletionState !== 'active'
-          ? 'memory-not-active'
-          : effectiveValidity !== 'current'
-            ? effectiveValidity === 'not-yet-valid' ? 'memory-not-yet-valid' : `memory-${effectiveValidity}`
-            : !scopeMatches(item, request.scope)
-              ? 'scope-mismatch'
-              : (item.policyVersion === CONVERSATION_PREFERENCE_POLICY || item.policyVersion === TASK_CONTINUATION_POLICY)
-                && match(item).length === 0
-                ? 'applicability-mismatch'
-              : allowedKinds !== undefined && !allowedKinds.has(item.kind)
-                ? 'kind-not-allowed'
-                : request.minimumRecallability !== undefined && recallability < request.minimumRecallability
-                  ? 'memory-faded'
-                  : undefined
+    const unavailable = memoryUnavailable(item, request.scope, time, request.minimumRecallability)
+    if (unavailable) return unavailable
+    if ((item.policyVersion === CONVERSATION_PREFERENCE_POLICY || item.policyVersion === TASK_CONTINUATION_POLICY)
+      && match(item).length === 0) return 'applicability-mismatch'
+    return allowedKinds !== undefined && !allowedKinds.has(item.kind) ? 'kind-not-allowed' : undefined
   }
   function assess(item: MemoryItem) {
     const sourceId = memorySourceId(item.memoryId)

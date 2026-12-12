@@ -28,7 +28,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     /** Resolved adapter fields which differ from the admitted input. */
     'plugin:conscious-ocean/call-adapter': { callSeq: SessionSeq; changes: Partial<Omit<import('@deepseek-ai/dsh-llm').GenerateOptions, 'signal'>> }
     /** End of the observed stream, independent of subsequent business validation or external delivery. */
-    'plugin:conscious-ocean/call-result': { callSeq: SessionSeq; finish: string; output: import('@deepseek-ai/dsh-llm').ContentBlock[]; usage?: import('@deepseek-ai/dsh-llm').TokenUsage }
+    'plugin:conscious-ocean/call-result': { callSeq: SessionSeq; finish: string; output: import('@deepseek-ai/dsh-llm').ContentBlock[]; usage?: import('@deepseek-ai/dsh-llm').TokenUsage; firstTextAt?: number; failureCode?: string }
     /** Source offsets refer to the committed message's original text block. */
     'plugin:conscious-ocean/recall-sources': { eventSeq: SessionSeq; locations: readonly import('./types.ts').RecallLocation[] }
     /** The original automatic recall and the replacement used by later requests. */
@@ -43,7 +43,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     /** Immutable Session prefix captured before entering LLM middleware. */
     'plugin:conscious-ocean/frozen-input': { submissionEventSeq: SessionSeq; inputThroughSeq: SessionSeq }
     /** Route choices for reproducing the arguments at the local adapter entry. */
-    'plugin:conscious-ocean/adapter-input': { submissionEventSeq: SessionSeq; projection: AdapterInputProjection }
+    'plugin:conscious-ocean/adapter-input': { submissionEventSeq: SessionSeq; projection: AdapterInputProjection; images?: number }
   }
 }
 

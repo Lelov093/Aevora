@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 92" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="arc">
+      <stop stop-color="white" stop-opacity="0"/><stop offset=".26" stop-color="white"/>
+      <stop offset=".6" stop-color="#ffca77"/><stop offset=".85" stop-color="#fff9c1"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <path id="star" d="M0 -16C2 -2 2 -2 13 0C2 2 2 2 0 16C-2 2 -2 2 -13 0C-2 -2 -2 -2 0 -16" fill="white" stroke="#ffbc54"/>
+  </defs>
+  <g fill="none" stroke="url(#arc)" stroke-linecap="round">
+    <path d="M0 68Q83 -5 250 45T501 48Q685 -12 926 60" stroke-dasharray="4 5" stroke-width="2"/>
+    <path d="M158 19Q299 122 565 37Q711 -11 904 47"/>
+    <path d="M346 89Q605 -33 942 37" stroke="white" opacity=".6"/>
+  </g>
+  <use href="#star" x="155" y="28"/><use href="#star" x="565" y="37"/>
+  <use href="#star" transform="translate(593 21) scale(.5)"/><use href="#star" transform="translate(798 23) scale(.64)"/>
+  <g fill="white"><circle cx="92" cy="52" r="2"/><circle cx="173" cy="20" r="1.5"/><circle cx="631" cy="24" r="2"/><circle cx="263" cy="38" r="2"/></g>
+</svg>

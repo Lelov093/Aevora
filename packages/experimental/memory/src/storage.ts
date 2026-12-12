@@ -1,6 +1,7 @@
 /** Durable domain declaration for confirmed Aevora Memory records. */
 
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { z } from 'zod'
 import { memoryItemSchema, type MemoryId, type MemoryItem } from './types.ts'
 
 /** Current durable format version for the confirmed Memory domain. */
@@ -13,5 +14,6 @@ export const memoryDomainSpec = defineDomain({
   layout: 'per-record',
   tables: {
     memories: domainTable<MemoryId, MemoryItem>(memoryItemSchema),
+    retired: domainTable<MemoryId, true>(z.literal(true)),
   },
 })

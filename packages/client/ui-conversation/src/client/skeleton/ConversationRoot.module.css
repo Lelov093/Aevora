@@ -633,3 +633,85 @@
 .embeddedBody[data-content-phase='settling'] .composerSeat {
   visibility: hidden;
 }
+
+:global(body[data-ds-theme='aevora-rain']) .tabActive {
+  font-weight: 650;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .tabActive::after {
+  height: 3px;
+  box-shadow: 0 1px 0 #f0a2bb;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .root[data-phase='hero'] {
+  background: radial-gradient(ellipse at 51% 122%, #f4dbe3, transparent 55%), var(--aevora-surface-reading);
+}
+
+:global(body[data-ds-theme='aevora-rain']) .root[data-phase='active'] .composerSeat {
+  background: var(--aevora-surface-reading);
+}
+
+/* Match the scrollbar gutter to the dock without moving either the track or the editor. */
+:global(body[data-ds-theme='aevora-rain']) .root[data-phase='active'] .scrollBody:has([data-composer-card]):not(:has([data-conversation-composer-overlay])) {
+  margin-right: 0;
+  border-right: 2px solid transparent;
+  background: linear-gradient(#62465e, #38293e) right bottom /
+    calc(var(--dsh-scrollbar-width) + 2px) var(--dsh-composer-height, 0px) no-repeat border-box;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .header {
+  background:
+    var(--aevora-sky-route) right bottom -22px / 72% 48px no-repeat,
+    linear-gradient(105deg, #ffffff8f 16%, #ffffff42 68%),
+    var(--aevora-sky-clouds) center bottom / 116% 76% no-repeat,
+    linear-gradient(#a3deff, #ecfaff);
+  border-color: #9bc8ef;
+  box-shadow: inset 0 1px 0 white, inset 0 -2px 0 #fff, 0 4px 12px #95c9ffaa;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .tab {
+  color: var(--aevora-ink);
+}
+
+:global(body[data-ds-theme='aevora-whale']) .tabActive {
+  color: #fff;
+  font-weight: 650;
+  corner-shape: round;
+  border-radius: var(--dsw-radius-md) var(--dsw-radius-xl) 0 0;
+  background: var(--aevora-sky-key);
+  box-shadow: inset 0 2px 2px #fff9, 0 2px 6px #1384e540;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .tabActive::after {
+  background: #38efff;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .tabActive::before {
+  position: absolute;
+  content: '';
+  left: -11px;
+  top: 1px;
+  width: 18px;
+  height: 15px;
+  pointer-events: none;
+  background: var(--aevora-sky-wing) center / contain no-repeat;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .root[data-phase='hero'] {
+  background:
+    var(--aevora-sky-clouds) bottom / 120% 24% no-repeat,
+    var(--aevora-sky-route) center 88% / 110% 13% no-repeat,
+    radial-gradient(ellipse 88% 60% at 50% 39%, white 40%, #f1fbff 67%, transparent),
+    linear-gradient(#cbf1ff, #e4f9ff 45%, #8acfff 99%);
+}
+
+:global(body[data-ds-theme='aevora-whale']) .root[data-phase='active'] .composerSeat {
+  background: var(--aevora-surface-reading);
+}
+
+:global(body[data-ds-theme='aevora-whale']) .root[data-phase='active'] .scrollBody:has([data-composer-card]):not(:has([data-conversation-composer-overlay])) {
+  margin-right: 0;
+  border-right: 2px solid transparent;
+  background: linear-gradient(#c4e7ff, #e8f4ff) right bottom /
+    calc(var(--dsh-scrollbar-width) + 2px) var(--dsh-composer-height, 0px) no-repeat border-box;
+}

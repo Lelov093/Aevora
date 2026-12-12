@@ -1,6 +1,6 @@
 /** Controls for the Windows Desktop-owned external observation surface. */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input } from './AevoraControls.tsx'
 import type { AevoraControlKey } from './locales.ts'
 import type { TextCompanionPanelApi } from './TextCompanionDialog.tsx'
 import { videoIdFromUrl, type EdgeReviewPanelApi } from './EdgeReviewPanel.tsx'
@@ -155,15 +155,15 @@ export function ExternalObservationPanel({ api, t, sessionId }: {
         <div>
           {active ? (
             <>
-              <Button size="sm" onClick={() => { void run(async () => { await api.stop(); setCode(undefined) }) }}>
+              <Button onClick={() => { void run(async () => { await api.stop(); setCode(undefined) }) }}>
                 {t('observationStop')}
               </Button>{' '}
               {state.tabAudio !== 'off' ? (
-                <Button size="sm" disabled={busy} onClick={() => {
+                <Button disabled={busy} onClick={() => {
                   void run(async () => { await api.stopAudio(); setCode(undefined) })
                 }}>{t('observationStopAudio')}</Button>
               ) : state.phase === 'waiting' && sessionId === undefined ? (
-                <Button size="sm" disabled={busy} onClick={() => {
+                <Button disabled={busy} onClick={() => {
                   void run(async () => {
                     const pairing = await api.pairAudio()
                     if (pairing === null) setFailed('observationError')
@@ -175,13 +175,13 @@ export function ExternalObservationPanel({ api, t, sessionId }: {
           ) : framePending || readyId !== undefined ? (
             <>
               {readyId === undefined || preview?.id === readyId ? null : (
-                <Button size="sm" disabled={busy} onClick={() => { void run(async () => {
+                <Button disabled={busy} onClick={() => { void run(async () => {
                   const image = await api.readKeyFrame(readyId)
                   if (image === null) setFailed('keyFrameFailed')
                   else setPreview({ id: readyId, image })
                 }, 'keyFrameFailed') }}>{t('keyFrameShow')}</Button>
               )}{' '}
-              <Button size="sm" disabled={busy && readyId !== undefined} onClick={() => {
+              <Button disabled={busy && readyId !== undefined} onClick={() => {
                 setPreview(undefined)
                 setTabCode(undefined)
                 void run(() => api.discardKeyFrame(), 'keyFrameFailed')
@@ -190,14 +190,14 @@ export function ExternalObservationPanel({ api, t, sessionId }: {
               </Button>
               {sessionId === undefined || readyId === undefined || preview?.id !== readyId
                 || retained?.status === 'retained' || retained?.status === 'unknown' ? null : (
-                  <Button size="sm" disabled={busy} onClick={() => { void run(async () => {
+                  <Button disabled={busy} onClick={() => { void run(async () => {
                     setRetained(await api.retainKeyFrame?.(readyId, sessionId))
                   }, 'keyFrameFailed') }}>{t('keyFrameRetain')}</Button>
                 )}
             </>
           ) : (
             <>
-              <Button size="sm" disabled={busy} onClick={() => {
+              <Button disabled={busy} onClick={() => {
                 void run(async () => {
                   const options = await api.list()
                   setRows(options)
@@ -206,7 +206,7 @@ export function ExternalObservationPanel({ api, t, sessionId }: {
               }}>{t('observationList')}</Button>{' '}
               {chosen !== '' ? (
                 <>
-                  {sessionId === undefined ? <Button size="sm" disabled={busy} onClick={() => {
+                  {sessionId === undefined ? <Button disabled={busy} onClick={() => {
                     void run(async () => {
                       setCode(undefined)
                       const started = await api.start(chosen)
@@ -216,7 +216,7 @@ export function ExternalObservationPanel({ api, t, sessionId }: {
                     })
                   }}>{t('observationStart')}</Button> : null}{' '}
                   {typeof api.requestKeyFrame === 'function' ? (
-                    <Button size="sm" disabled={busy} onClick={() => { void run(async () => {
+                    <Button disabled={busy} onClick={() => { void run(async () => {
                       setTabCode(undefined)
                       setRows([])
                       setChosen('')
@@ -224,7 +224,7 @@ export function ExternalObservationPanel({ api, t, sessionId }: {
                       if (!await api.requestKeyFrame(chosen)) setFailed('keyFrameFailed')
                     }, 'keyFrameFailed') }}>{t('keyFrameStart')}</Button>
                   ) : null}
-                  {edgeFrame && <Button size="sm" disabled={busy || targetVideo === undefined} onClick={() => {
+                  {edgeFrame && <Button disabled={busy || targetVideo === undefined} onClick={() => {
                     void run(async () => {
                       if (targetVideo === undefined) return
                       setRetained(undefined)

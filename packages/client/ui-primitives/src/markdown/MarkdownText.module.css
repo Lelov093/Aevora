@@ -498,3 +498,24 @@
   font-size: 12px;
   line-height: 18px;
 }
+
+:global(body[data-ds-theme='aevora-rain']) .tableScroll th:not(:empty) {
+  background: #f8e4eb;
+  color: #54213b;
+  border-bottom-color: #c78ba2;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .tableScroll th:first-child:not(:empty) {
+  padding-left: 12px;
+  border-top-left-radius: var(--aevora-radius-control);
+}
+
+:global(body[data-ds-theme='aevora-rain']) .tableScroll th:last-child {
+  border-top-right-radius: var(--aevora-radius-control);
+}
+
+:global(body[data-ds-theme='aevora-whale']) .tableScroll th:not(:empty) {
+  color: var(--aevora-ink);
+  background: #e3f7ff;
+  box-shadow: inset 0 -2px 0 #92d9ff;
+}

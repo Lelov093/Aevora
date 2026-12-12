@@ -1,4 +1,8 @@
 /** Localized copy for the Aevora Plugins tab. */
+import { growthEn, growthZh } from './growth-copy.ts'
+import { usageEn, usageZh } from './usage-copy.ts'
+import { missionEn, missionZh } from './mission-copy.ts'
+import { petModeEn, petModeZh } from './pet-mode-copy.ts'
 import { qqEn, qqZh } from './qq-social-copy.ts'
 import { readingActivityEn, readingActivityZh } from './reading-activity-copy.ts'
 
@@ -7,7 +11,15 @@ export type AevoraControlKey =
   | 'diarySwitchDescription' | 'readingSwitchDescription' | 'qqSwitchDescription' | 'douyinSwitchDescription'
   | 'memoryDreamTitle' | 'memoryDreamDescription'
   | 'douyinTitle' | 'featureUnavailable' | 'diaryOff' | 'serviceSwitchError'
+  | 'activityTitle' | 'activityOwner' | 'activityChat' | 'activityPending' | 'activityApproval' | 'activityPlan'
+  | 'activityQuestion' | 'activityRequest' | 'activityHandle' | 'activityReview' | 'activityOpenFailed'
+  | 'activityFilter' | 'activityAll' | 'activityPreferences' | 'activityEmpty' | 'activityFailure'
+  | 'activityRevision' | 'activityScope' | 'activityCollapse' | 'activityReadDiary'
   | 'diaryEntries' | 'desktopOnly' | 'externalConnections'
+  | keyof typeof growthEn
+  | keyof typeof usageEn
+  | keyof typeof missionEn
+  | keyof typeof petModeEn
   | keyof typeof qqEn
   | keyof typeof readingActivityEn
   | 'diaryNav' | 'diaryEmpty' | 'diaryLoadError' | 'diaryDawn' | 'diaryMorning' | 'diaryAfternoon' | 'diaryEvening' | 'diaryClose'
@@ -40,7 +52,22 @@ export type AevoraControlKey =
 /** English copy. */
 export const en: Record<AevoraControlKey, string> = {
   ...qqEn,
+  ...growthEn,
+  ...usageEn,
+  ...missionEn,
+  ...petModeEn,
   ...readingActivityEn,
+  activityTitle: 'Companion activity', activityOwner: 'Activity · {name}', activityChat: 'Open chat',
+  activityPending: 'Waiting for you', activityApproval: 'An action needs your approval.',
+  activityPlan: 'A plan is ready for review.', activityQuestion: 'Your companion has a question.',
+  activityRequest: 'Your chat needs a response.', activityHandle: 'Review in chat',
+  activityReview: 'Check delivery of the reading from {site} · {time}',
+  activityOpenFailed: 'This chat or request has changed. Refresh and try again.',
+  activityFilter: 'Filter activity', activityAll: 'All', activityPreferences: 'Preference updates',
+  activityEmpty: 'No diary entries, readings or preferences to show yet.',
+  activityFailure: 'Could not verify this companion’s activity. Refresh and try again.',
+  activityRevision: 'Current revision {revision}', activityScope: 'Applies to {scope}',
+  activityCollapse: 'Collapse entry', activityReadDiary: 'Read entry and sources',
   diarySwitchDescription: 'Your companion can write about conversations, reading and other events of the day.',
   memoryDreamTitle: 'Idle memory consolidation',
   memoryDreamDescription: 'Group approved memories and feedback while Aevora is idle. Each batch can use one model request.',
@@ -159,7 +186,20 @@ export const en: Record<AevoraControlKey, string> = {
 /** Simplified Chinese copy. */
 export const zh: Record<AevoraControlKey, string> = {
   ...qqZh,
+  ...growthZh,
+  ...usageZh,
+  ...missionZh,
+  ...petModeZh,
   ...readingActivityZh,
+  activityTitle: '伙伴动态', activityOwner: '{name} 的动态', activityChat: '回到原聊',
+  activityPending: '待确认', activityApproval: '有一项操作等待你批准。', activityPlan: '有一份计划等待你审阅。',
+  activityQuestion: '伙伴有个问题等你回答。', activityRequest: '原聊里有一项请求等你处理。', activityHandle: '去原聊处理',
+  activityReview: '分享结果待核对 · {site} · 阅读于 {time}',
+  activityOpenFailed: '原聊或待办状态已变化，请刷新后再试。',
+  activityFilter: '筛选动态', activityAll: '全部', activityPreferences: '偏好变化',
+  activityEmpty: '暂时没有可展示的日记、阅读或偏好。', activityFailure: '暂时无法核实这位伙伴的动态，请刷新后再试。',
+  activityRevision: '当前版本 · 第 {revision} 版', activityScope: '适用场景 · {scope}',
+  activityCollapse: '收起日记', activityReadDiary: '查看日记和依据',
   diarySwitchDescription: '让伙伴写下当天的聊天、阅读和其他经历。',
   memoryDreamTitle: '闲时记忆整理',
   memoryDreamDescription: 'Aevora 空闲时归并已获准的记忆和反馈，每批最多用一次模型请求。',

@@ -5,7 +5,7 @@ import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { MemoryItem } from '@deepseek-ai/dsh-experimental-conscious-ocean'
-import { TASK_CONTINUATION_POLICY } from '@deepseek-ai/dsh-experimental-memory'
+import { conversationPreferences, TASK_CONTINUATION_POLICY } from '@deepseek-ai/dsh-experimental-memory'
 import type { PersonalSource } from '@deepseek-ai/dsh-experimental-memory/src/personal-evidence.ts'
 import { callConfigEquals, createUserMessage, LlmError, markAuxiliaryRequest, ReasoningEffortId, type FinishReason } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord, SessionId } from '@deepseek-ai/dsh-session'
@@ -72,7 +72,9 @@ function eligibleMemory(item: MemoryItem, now: number): boolean {
 
 async function collect(ctx: Context, readEvidence: PreferenceEvidenceReader, signal: AbortSignal, ids?: ReadonlySet<string>) {
   const now = Date.now()
-  const eligible = ctx.memory.list({ scopeKind: 'user' }).filter(item => eligibleMemory(item, now) && (!ids || ids.has(item.memoryId)))
+  const itemsForOwner = ctx.memory.list({ scopeKind: 'user' })
+  const { blocked } = conversationPreferences(itemsForOwner, now)
+  const eligible = itemsForOwner.filter(item => !blocked.has(item.memoryId) && eligibleMemory(item, now) && (!ids || ids.has(item.memoryId)))
   const evidence = eligible.flatMap(item => [...item.sourceEvidence, ...(item.relations ?? []).flatMap(relation => relation.sourceEvidence)])
   const excluded = new Set<PersonalSource>(evidence.filter(source => source.sourceRef?.startsWith('qq-external:')))
   if (evidence.length) await ctx.parallel('memory/check-personal-sources', evidence, source => { excluded.add(source) })

@@ -1,0 +1,52 @@
+.panel, .preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.panel {
+  padding: clamp(14px, 3%, 22px);
+  color: var(--aevora-ink, #202a50);
+  border: 1px solid var(--aevora-border-soft, #cbdcd5);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--aevora-surface-reading, #fffefd);
+}
+.panel :is(h3, h4, p, ul) { margin: 0; }
+.panel h3 { font-size: 16px; font-weight: 600; }
+.panel h4, .preview strong { font-weight: 600; font-size: 14px; }
+.heading, .row, .actions, .device {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.row {
+  border-top: 1px solid var(--aevora-border-soft, #cbdcd5);
+  padding-block-start: 14px;
+}
+.row > div:first-child { flex: 1 1 210px; }
+.panel button { font-size: 13px; }
+.modes, .devices { display: grid; gap: 8px; }
+.modes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr)); }
+.modes button { width: 100%; min-height: 38px; }
+.modes button[aria-pressed="true"] { border-color: var(--aevora-accent, #417469); }
+.preview {
+  gap: 6px;
+  border-radius: 12px;
+  border-inline-start: 3px solid var(--aevora-accent, #417469);
+  padding: 14px;
+  background: var(--aevora-surface-soft, #ecf9f6);
+}
+.preview > span { font-weight: 600; margin-top: 4px; }
+.preview ul { padding-inline-start: 1.4em; }
+.preview > button { margin-top: 6px; background: var(--aevora-surface-reading, #fffefd); }
+.hint, .preview > p { color: var(--aevora-ink-muted, #52646c); font-size: 13px; }
+.devices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); }
+.device { border-radius: 12px; padding: 10px 12px; background: var(--aevora-surface-soft, #ecf9f6); }
+.panel [role="alert"] { border-inline-start: 3px solid var(--aevora-focus, #155c91); padding-inline-start: 10px; }
+@media (forced-colors: active) {
+  .modes button[aria-pressed="true"] { border-color: Highlight; text-decoration: underline; }
+}

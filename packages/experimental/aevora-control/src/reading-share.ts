@@ -3,6 +3,7 @@ import { pluginRecordOf, SessionId, SessionSeq, type Session } from '@deepseek-a
 import { z } from 'zod'
 import { COMPANION_MESSAGE_RECORD, companionMessageSchema, type CompanionMessage } from './companion-message.ts'
 import { contextTerms } from './context-terms.ts'
+import { passageKey } from './topic-research.ts'
 import { ACTIVITY_READING, activityReading } from './reading-activity-diary.ts'
 
 /** Evidence cited by one saved companion message. */
@@ -128,14 +129,19 @@ export function readingShareContext(session: Session, message: CompanionMessage)
  * @returns Whether the excerpt mentions the topic and adds a source or passage not already shared.
  */
 export function isNewDiscovery(session: Session, topic: string, reading: z.infer<typeof activityReading>): boolean {
-  const passage = contextTerms(reading.excerpt)
-  if (![...contextTerms(topic)].some(term => passage.has(term))) return false
+  if (reading.research) {
+    if (!reading.research.matched || reading.research.question !== topic) return false
+  } else {
+    const passage = contextTerms(reading.excerpt)
+    if (![...contextTerms(topic)].some(term => passage.has(term))) return false
+  }
   return !session.snapshotEvents().some(event => {
     const record = pluginRecordOf(event)
     if (record?.type !== READING_SHARE || !session.isOwnSeq(event.seq)) return false
     const share = readingShare.safeParse(record.data).data
     if (!share || share.topic !== topic) return false
     const earlier = savedReading(session, share.readSeq)
+    if (reading.research) return !!earlier && passageKey(earlier.excerpt) === passageKey(reading.excerpt)
     return earlier?.source === reading.source || earlier?.excerpt === reading.excerpt
   })
 }

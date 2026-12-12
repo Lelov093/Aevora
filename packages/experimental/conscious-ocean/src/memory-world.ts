@@ -80,6 +80,8 @@ export function buildMemoryCognitiveWorld(
       scope: item.scope.kind === 'user' ? 'user' : `workspace:${item.scope.id}`,
       evidence: evidenceOf(item),
       validityState: item.validityState,
+      ...(item.validFrom === undefined ? {} : { validFrom: item.validFrom }),
+      ...(item.validUntil === undefined ? {} : { validUntil: item.validUntil }),
       storageTier: item.storageTier,
       recallState: item.recallState,
       deletionState: item.deletionState,

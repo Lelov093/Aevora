@@ -14,6 +14,7 @@ import { LiveRecognition, type LiveSnapshot } from './live-recognition.ts'
 import type { TurnReviewId, VoiceEvaluationId, VoiceCandidateId } from '@deepseek-ai/dsh-experimental-voice-turns/types'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { VoiceTrialMetrics, type VoiceTrialReport } from './trial-metrics.ts'
+import { reportRecognition } from './recognition-usage.ts'
 import { VoicePlaybackReporter } from './playback-reporter.ts'
 
 /** Transcript remains copyable after a pause; reasons are locale keys. */
@@ -331,7 +332,7 @@ export class ContinuousVoice {
       this.hearing = hearing; this.hearings.add(hearing)
       this.publish({ recognitionTasks: this.hearings.size })
     }
-    recognition.start(this.selection, this.sampleRate)
+    recognition.start(this.selection, this.sampleRate, receipt => reportRecognition(this.ctx, this.sessionId, receipt))
   }
 
   private updateCompanionLevel(pcm: Uint8Array): void {
@@ -504,8 +505,10 @@ export class ContinuousVoice {
     this.reporter.closed()
     for (const off of this.releases.splice(0)) off()
     this.ready.reject(new Error('Voice mode disposed')); this.decision?.reject(new Error('Voice mode disposed')); this.reset?.reject(new Error('Voice mode disposed'))
+    // A synchronous track failure must reach the pet before the owner reports a muted microphone.
+    const device = this.companion && this.capture.dispose()
     this.disposal = (async () => {
-      const capture = this.timeline?.dispose() ?? this.capture.dispose()
+      const capture = this.timeline?.dispose() ?? device ?? this.capture.dispose()
       await Promise.allSettled([...this.hearings].map(item => item.recognition.dispose()))
       await Promise.allSettled([this.recognition?.dispose(), capture, this.run,
         this.companion === undefined ? this.output.settleStop() : this.capture.settleDevice(),

@@ -8,6 +8,8 @@ import { DEFAULT_FONT_SIZES, type FontFamilies, type FontSizes, type ThemePrefer
 
 /** Store state mirrored from the theme snapshot. */
 export interface AppearanceRowState {
+  /** Recovery status for the last selection. Reselecting a theme retries the write. */
+  issue?: 'failed' | 'unconfirmed'
   /** Persisted preference (selection state reads this, never the resolved active theme). */
   preference: ThemePreference
   /** Service revision; -1 until first sync so revision 0 lands as a change. */
@@ -16,7 +18,7 @@ export interface AppearanceRowState {
 
 /** Declared action shape giving the exported factory a stable return type. */
 type AppearanceRowActions = {
-  sync: (draft: AppearanceRowState, preference: ThemePreference, revision: number) => void
+  sync: (draft: AppearanceRowState, preference: ThemePreference, revision: number, issue?: AppearanceRowState['issue']) => void
 }
 
 /**
@@ -27,9 +29,11 @@ export function createAppearanceRowStore(): EngineStoreHandle<AppearanceRowState
   return defineStore({
     init: (): AppearanceRowState => ({ preference: 'system', revision: -1 }),
     actions: {
-      sync: (d, preference: ThemePreference, revision: number) => {
+      sync: (d, preference: ThemePreference, revision: number, issue?: AppearanceRowState['issue']) => {
         if (revision <= d.revision) return
         d.preference = preference
+        if (issue === undefined) delete d.issue
+        else d.issue = issue
         d.revision = revision
       },
     },

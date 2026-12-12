@@ -23,6 +23,8 @@ const diarySource = z.object({
 })
 /** One experience in the diary owner's Session. Tool activities carry the tool name alone. */
 export type DiarySource = z.infer<typeof diarySource>
+/** Stored recall choice for an original diary page. */
+export const diaryChoice = z.object({ id: z.string(), enabled: z.boolean(), revision: z.int().positive() })
 /** A completed display record belonging to the Session that contains it. */
 export const diaryPage = z.object({
   id: z.string(), readSeq: z.int().nonnegative(), readAt: z.iso.datetime(), writtenAt: z.iso.datetime(),
@@ -40,6 +42,8 @@ declare module '@deepseek-ai/dsh-session/types' {
     'plugin:aevora-control/diary-request': {
       id: string; key: string; provider: string; model: string; effort: string; outputLimit: number; input: string
     }
+    /** Current recall preference for one original diary in this Session. */
+    'plugin:aevora-control/diary-context-choice': z.infer<typeof diaryChoice>
     /** Diary entry or paragraph reply, including corrections grounded in the saved reading. */
     'plugin:aevora-control/diary-page': DiaryPage
     /** A diary kept on the library shelf. */

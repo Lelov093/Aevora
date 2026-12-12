@@ -2,7 +2,7 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { StateDot, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Switch } from './AevoraControls.tsx'
 import type { DesktopPetSettings } from './pet-session.ts'
 import type { AevoraControlKey } from './locales.ts'
 import css from './AevoraPluginsTab.module.css'
@@ -43,7 +43,7 @@ export function AevoraPluginsTab({ t, form }: AevoraPluginsTabProps) {
         : settings.status === 'loading' ? 'loading' : 'featureUnavailable'
       return <article key={key} aria-label={title} data-aevora-switch-card>
         <div>
-          <h3><StateDot state={enabled ? 'done' : 'idle'} />{title}</h3>
+          <h3><span className={css.featureState} data-enabled={enabled} aria-hidden="true" />{title}</h3>
           <p>{t(purpose)}</p>
           <small>{t(status)}</small>
         </div>

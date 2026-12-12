@@ -6,20 +6,21 @@ import { qqHistoryLine } from './qq-context.ts'
 
 export const QQ_AUDIENCE_MESSAGE = 'plugin:aevora-control/qq-audience-message' as const
 export const QQ_AUDIENCE_MATERIAL = 'plugin:aevora-control/qq-audience-material' as const
-const address = z.object({ profile: z.string().min(1), partner: z.string().min(1), appId: z.string().min(1),
+/** Original QQ recipient and grant recorded in the Session and the Profile's incoming receipt. */
+export const qqAudienceAddress = z.object({ profile: z.string().min(1), partner: z.string().min(1), appId: z.string().min(1),
   kind: z.enum(['private', 'group']), peer: z.string().min(1), sessionId: z.string().min(1),
   accountRevision: z.int(), generation: z.int(), revision: z.int(), access: z.enum(['owner', 'external']) })
-export type QqAudience = z.infer<typeof address>
+export type QqAudience = z.infer<typeof qqAudienceAddress>
 const reference = z.object({ sessionId: z.string(), seq: z.int().nonnegative(), revision: z.int() })
 export type QqSourceRef = z.infer<typeof reference>
-const message = address.extend({ sender: z.string().min(1), text: z.string(), at: z.number(),
+const message = qqAudienceAddress.extend({ sender: z.string().min(1), text: z.string(), at: z.number(),
   index: z.string().optional(), quote: z.string().optional(), quoteText: z.string().optional(), addressedElsewhere: z.boolean().optional(),
   delivery: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('received'), messageId: z.string().min(1) }),
     z.object({ kind: z.literal('sent'), messageId: z.string().min(1), replyTo: z.string().min(1) }),
     z.object({ kind: z.literal('shared') }), z.object({ kind: z.literal('legacy'), position: z.int().nonnegative(), own: z.boolean().optional() }),
   ]) })
-const material = address.extend({ kindOfMaterial: z.enum(['summary', 'retrieval', 'memory']), text: z.string().min(1),
+const material = qqAudienceAddress.extend({ kindOfMaterial: z.enum(['summary', 'retrieval', 'memory']), text: z.string().min(1),
   sources: z.array(reference).min(1) })
 declare module '@deepseek-ai/dsh-session/types' {
   interface PluginRecordMap {

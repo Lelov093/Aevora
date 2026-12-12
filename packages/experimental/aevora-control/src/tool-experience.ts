@@ -8,8 +8,9 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import { escapeText, renderSkillContent, type SkillRegistration } from '@deepseek-ai/dsh-skill'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { principalOf } from '@deepseek-ai/dsh-typert-protocol'
-import { z } from 'zod'
-import { matchesResearchExperience, researchExperience as candidate } from './research-experience.ts'
+import { createGrowth, growthDecision, type GrowthDecision, type GrowthTrial } from './growth.ts'
+import type { GrowthOutcome } from './growth-types.ts'
+import { researchTrialDecision, researchExperience as candidate } from './research-experience.ts'
 import { distillWorkMethod, isDesktopWorkPrompt, workMethodDraft, workMethodInstructions, workMethodTrialDecision, type WorkMethodDraft } from './work-method.ts'
 
 const provider = 'aevora-experience'
@@ -20,12 +21,10 @@ const workProvider = 'aevora-shared-work'
 const workSkillName = 'aevora-learned-work-method'
 const workHeading = 'Aevora 工作方法候选 · '
 const invocation = { modelInvocable: false, userInvocable: false }
-const decision = z.object({ version: z.int().positive(), enabled: z.boolean() }).strict()
 const skill: SkillRegistration = {
   name: candidate.name, description: candidate.scope, content: candidate.body, source: 'runtime', provider,
   invocation,
 }
-type Trial = { kind: 'research' } | { kind: 'work'; version: number }
 
 function workSummary(draft: WorkMethodDraft) {
   return { name: workSkillName, description: draft.appliesWhen, source: 'runtime' as const, provider: workProvider, invocation }
@@ -40,24 +39,19 @@ export async function installToolExperience(ctx: Context): Promise<void> {
   ctx.effect(() => () => lifetime.abort(), 'Aevora tool experience lifetime')
   const profile = createHash('sha256').update(ctx.profileContext.dir).digest('hex')
   const layout = defineDomain({ name: `aevora_tool_experience_${profile}`, version: 1,
-    tables: { decisions: domainTable<string, z.infer<typeof decision>>(decision), work_methods: domainTable<'draft', WorkMethodDraft>(workMethodDraft) } })
+    tables: { decisions: domainTable<string, GrowthDecision>(growthDecision), work_methods: domainTable<string, WorkMethodDraft>(workMethodDraft) } })
   const domain = await ctx.storageDomain.open(layout)
   if (lifetime.signal.aborted) { await domain.close(); return }
+  const growth = createGrowth(ctx, domain.table('decisions'), domain.table('work_methods'), lifetime.signal)
+  const { work } = growth
   let pending: Promise<CommandResult> | undefined
   ctx.effect(() => async () => {
     lifetime.abort()
-    try { await pending } finally { await domain.close() }
+    try { await pending; await growth.drain() } finally { await domain.close() }
   }, 'Aevora tool experience storage')
-  const table = domain.table('decisions')
-  const workMethods = domain.table('work_methods')
-  const work = () => workMethods.get('draft')
-  const review = () => {
-    const result = table.get(candidate.name)
-    return result?.version === candidate.version ? result : undefined
-  }
-
-  const trials = new WeakMap<Agent, Trial>()
-  const active = new WeakMap<Agent, { turn: number; trial: Trial | undefined; research: boolean; work: WorkMethodDraft | undefined }>()
+  ctx.provide('aevoraGrowth', { read: growth.read, change: growth.change })
+  const active = new WeakMap<Agent, { turn: number; trial: GrowthTrial | undefined; research: boolean;
+    work: WorkMethodDraft | undefined; outcome: GrowthOutcome; recorded: boolean }>()
   const assembled = new WeakMap<Agent, ReadonlySet<string>>()
   const retained = new WeakMap<Agent, readonly string[]>()
   const ownedNames = new Set<string>([candidate.name, workSkillName])
@@ -86,7 +80,7 @@ export async function installToolExperience(ctx: Context): Promise<void> {
       if (result.kind !== 'draft') return result
       signal.throwIfAborted()
       const draft = { ...result.draft, version: (work()?.version ?? 0) + 1 }
-      await workMethods.put('draft', draft)
+      await growth.replace(draft)
       invalidateWork?.()
       return { kind: 'success', text: `已保存工作方法候选「${draft.title}」v${draft.version}，待试用。用 /${command} 查看方法和来源。` }
     } catch (error) {
@@ -104,12 +98,11 @@ export async function installToolExperience(ctx: Context): Promise<void> {
       const input = rawInput.trim()
       const version = String(candidate.version)
       if (!input) {
-        const adoption = review()?.enabled
+        const adoption = growth.adopted()
         const draft = work()
         return { kind: 'success', text: [
           `${candidate.title} v${version} · ${adoption === true ? '已采用' : adoption === false ? '已暂停' : '待确认'}`,
-          candidate.scope, '方法', candidate.body, '例外', candidate.exceptions, '两轮来源',
-          ...candidate.observations.map(source => `${source.receipt}（会话事件 ${source.events}）${source.finding}`),
+          candidate.scope, '方法', candidate.body, '例外', candidate.exceptions, '来源', 'Aevora 内置的技术资料核验方法。',
           `试用一轮 /${command} trial ${version}　采用 /${command} adopt ${version}　停用 /${command} pause ${version}`,
           ...(draft ? [
             '', `${draft.title} v${draft.version} · 工作方法候选 · 待试用`,
@@ -125,16 +118,14 @@ export async function installToolExperience(ctx: Context): Promise<void> {
       lifetime.signal.throwIfAborted()
       const workTrial = /^trial work ([1-9]\d*)$/u.exec(input)
       if (input === `trial ${version}` || workTrial) {
-        if (agent.status !== 'idle' || agent.inbox.nextTurn.length || agent.inbox.nextStep.length) {
-          return { kind: 'error', text: '请等本会话空闲后再试用。' }
+        const draft = workTrial && work()
+        if (workTrial && (!draft || String(draft.version) !== workTrial[1])) {
+          return { kind: 'error', text: `此候选版本不可试用。请用 /${command} 查看当前版本。` }
         }
-        if (workTrial) {
-          const draft = work()
-          if (!draft || String(draft.version) !== workTrial[1]) return { kind: 'error', text: `此候选版本不可试用。请用 /${command} 查看当前版本。` }
-          trials.set(agent, { kind: 'work', version: draft.version })
-          return { kind: 'success', text: `已准备试用「${draft.title}」v${draft.version}。本会话下一轮按实际问题判断。` }
-        }
-        trials.set(agent, { kind: 'research' })
+        const ready = growth.reserve(agent.session.id, draft ? { method: 'work', version: draft.version }
+          : { method: 'research', version: candidate.version }, agent, false)
+        if (ready !== 'saved') return { kind: 'error', text: '请等本会话空闲并确认没有待执行的试用。' }
+        if (draft) return { kind: 'success', text: `已准备试用「${draft.title}」v${draft.version}。本会话下一轮按实际问题判断。` }
         return { kind: 'success', text: `已准备试用「${candidate.title}」v${version}。本会话下一轮按实际问题判断。` }
       }
       if (/^learn(?:\s|$)/u.test(input)) {
@@ -147,13 +138,9 @@ export async function installToolExperience(ctx: Context): Promise<void> {
       }
       if (input === `adopt ${version}` || input === `pause ${version}`) {
         const enable = input.startsWith('adopt')
-        try {
-          await table.put(candidate.name, { version: candidate.version, enabled: enable })
-        } catch (error) {
-          ctx.logger.warn('Aevora could not persist the tool experience decision', error)
+        if (await growth.decide(enable, signal) !== 'saved') {
           return { kind: 'error', text: '工具经验设置未获保存确认。请用 /aevora-experience 查看当前状态。' }
         }
-        if (!enable && trials.get(agent)?.kind === 'research') trials.delete(agent)
         return { kind: 'success', text: `「${candidate.title}」v${version}${enable ? '已采用' : '已停用'}。` }
       }
       return { kind: 'error', text: `请输入 /${command} 查看可用版本和命令。` }
@@ -169,20 +156,33 @@ export async function installToolExperience(ctx: Context): Promise<void> {
   }, { global: true, prepend: true })
 
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
-    const { source } = message
-    const owner = source.kind === 'user' && 'rpcId' in source && !('principal' in source) && !('audienceWake' in source)
+    const owner = isDesktopWorkPrompt(message)
     const prior = active.get(agent)
-    const trial = prior?.turn === turn && prior.trial ? prior.trial : owner ? trials.get(agent) : undefined
-    if (owner) trials.delete(agent)
+    const sameTurn = prior?.turn === turn
+    const trial = (sameTurn ? prior.trial : undefined) ?? (owner ? growth.take(agent.session.id) : undefined)
     const text = message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
-    const research = owner && (trial?.kind === 'research' || review()?.enabled === true) && matchesResearchExperience(text)
-    const draft = trial?.kind === 'work' && isDesktopWorkPrompt(message) ? work() : undefined
-    const matched = draft && trial?.kind === 'work' && draft.version === trial.version
-      && workMethodTrialDecision(draft, text) === 'match'
-    active.set(agent, { turn, trial, research, work: matched ? draft : undefined })
+    const researchMatch = owner && (trial?.method === 'research' || growth.adopted() === true) && researchTrialDecision(text)
+    const draft = owner && trial?.method === 'work' && growth.valid(trial) ? work() : undefined
+    const match = draft && workMethodTrialDecision(draft, text)
+    const decision = trial?.method === 'work' ? match : researchMatch
+    const outcome = decision === 'exception' ? 'exception' : decision === 'match' ? 'unconfirmed' : 'unmatched'
+    active.set(agent, { turn, trial, research: researchMatch === 'match', work: match === 'match' ? draft : undefined,
+      outcome, recorded: sameTurn && prior.recorded })
+  }, { global: true })
+  ctx.on('agent/request-dispatch', ({ agent, request, turn }) => {
+    const state = active.get(agent)
+    if (!state?.trial || state.turn !== turn || state.recorded) return
+    state.recorded = true
+    const marker = state.trial.method === 'research' ? heading : workHeading
+    const included = request.messages.some(m => m.role === 'system'
+      && m.content.some(block => block.type === 'text' && block.text.includes(marker)))
+    growth.observe(state.trial, agent.session.id, turn, included ? 'included' : state.outcome)
   }, { global: true })
   ctx.on('agent/status', ({ agent, status }) => {
-    if (status === 'idle') active.delete(agent)
+    if (status !== 'idle') return
+    const state = active.get(agent)
+    if (state?.trial && !state.recorded) growth.observe(state.trial, agent.session.id, state.turn, 'unconfirmed')
+    active.delete(agent)
   }, { global: true })
 
   ctx.on('system-prompt/assemble', async (_assembly, { agent, signal }, next) => {
@@ -190,7 +190,7 @@ export async function installToolExperience(ctx: Context): Promise<void> {
     if (agent) assembled.delete(agent)
     const selected = agent && active.get(agent)
     if (!agent || !signal || lifetime.signal.aborted || !selected) return assembly
-    const researchEnabled = () => selected.trial?.kind === 'research' || review()?.enabled === true
+    const researchEnabled = () => (selected.trial?.method === 'research' && growth.valid(selected.trial)) || growth.adopted() === true
     const includeResearch = selected.research && researchEnabled()
     const draft = selected.work
     const includeWork = draft !== undefined && work()?.version === draft.version

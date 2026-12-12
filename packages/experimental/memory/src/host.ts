@@ -4,7 +4,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
-import { CONVERSATION_PREFERENCE_POLICY, readConversationPreference } from './conversation-preference.ts'
+import { CONVERSATION_PREFERENCE_POLICY, preferenceDecision, readConversationPreference } from './conversation-preference.ts'
 import { personalMaterialFilter, type PersonalMaterial } from './personal-evidence.ts'
 import { memoryDomainSpec } from './storage.ts'
 import {
@@ -18,7 +18,7 @@ import {
   type MemoryQuery,
   type MemoryUpdate,
 } from './types.ts'
-import { createMemoryProvider, type MemoryProvider, type MemoryRecordStore } from './provider.ts'
+import { createMemoryProvider, MemoryNotFoundError, MemoryRevisionConflictError, type MemoryProvider, type MemoryRecordStore } from './provider.ts'
 
 const DEMO_MEMORY_INPUTS: readonly ConfirmedMemoryInput[] = [
   {
@@ -38,10 +38,12 @@ const DEMO_MEMORY_INPUTS: readonly ConfirmedMemoryInput[] = [
 /**
  * Create the domain-backed store adapter used by the Host service.
  * @param table - durable Memory table owned by the opened domain.
+ * @param retired - content-free identity markers retained across Host restarts.
  * @returns the provider store adapter.
  */
-export function createDomainMemoryStore(table: KvTable<MemoryIdType, MemoryItem>): MemoryRecordStore {
+export function createDomainMemoryStore(table: KvTable<MemoryIdType, MemoryItem>, retired?: KvTable<MemoryIdType, true>): MemoryRecordStore {
   return {
+    ...(retired && { retired }),
     entries: () => table.entries(),
     get: id => table.get(id),
     put: (id, value) => table.put(id, value),
@@ -66,9 +68,12 @@ export class MemoryService extends TypertRemoteService implements MemoryProvider
           throw new Error(`memory: stored key '${key}' differs from record id '${item.memoryId}'`)
         }
       }
-      this.provider = createMemoryProvider(createDomainMemoryStore(table))
+      const retired = domain.table('retired')
+      this.provider = createMemoryProvider(createDomainMemoryStore(table, retired))
       if (process.env.AEVORA_DEMO === '1' && this.provider.getSnapshot().length === 0) {
-        for (const input of DEMO_MEMORY_INPUTS) await this.provider.createConfirmed(input)
+        for (const input of DEMO_MEMORY_INPUTS) {
+          if (!input.memoryId || !retired.get(MemoryId(input.memoryId))) await this.provider.createConfirmed(input)
+        }
       }
       this.ctx.effect(() => async () => {
         await this.preferenceWrites
@@ -125,8 +130,8 @@ export class MemoryService extends TypertRemoteService implements MemoryProvider
   delete(id: MemoryIdType, expectedRevision: number): Promise<boolean> { return this.requireProvider().delete(id, expectedRevision) }
 
   /**
-   * Learn a standing preference from a committed local owner message. A later
-   * correction for the same stated scene supersedes the active revision.
+   * Learn a standing preference from a committed local owner message. Only
+   * explicit corrections with one eligible target supersede an earlier revision.
    * @param session - Live owner Session containing the evidence.
    * @param seq - Admitted user-message position.
    * @returns After any applicable preference has committed.
@@ -139,29 +144,51 @@ export class MemoryService extends TypertRemoteService implements MemoryProvider
     const { source, content, id } = event.data
     if (source.kind !== 'user' || !('rpcId' in source) || 'principal' in source || 'aevoraOwnerQq' in source
       || content.length !== 1 || content[0]?.type !== 'text') return
-    const preference = readConversationPreference(content[0].text)
-    if (!preference) return
+    const statement = content[0].text
+    if (!readConversationPreference(statement)) return
     const evidence = {
       evidenceId: MemoryEvidenceId(`conversation-${id}`),
-      sourceKind: 'user-confirmation',
       sourceRef: `session:${session.id}:${seq}`,
       sessionId: session.id,
       eventSeq: seq,
       capturedAt: event.time,
-      confirmationMethod: 'explicit-user',
     } as const
+    const decide = () => {
+      if (sessions.get(session.id) !== session || session.eventAt(seq) !== event) return
+      const items = this.getSnapshot()
+      const alreadyUsed = (source: { evidenceId: string }) => source.evidenceId === evidence.evidenceId
+      if (items.some(item => item.sourceEvidence.some(alreadyUsed)
+        || item.revisionHistory?.some(revision => revision.sourceEvidence.some(alreadyUsed)))) return
+      const decision = preferenceDecision(items, statement, Date.now())
+      if (decision?.kind === 'update' && decision.previous.updatedAt > event.time) return
+      return decision
+    }
     const write = this.preferenceWrites.then(async () => {
+      const plan = decide()
+      if (!plan) return
       if (!await sessions.flush(session)) throw new Error('Memory requires persisted conversation evidence')
-      const previous = this.getSnapshot().find(item => item.policyVersion === CONVERSATION_PREFERENCE_POLICY
-        && item.scope.kind === 'user' && item.applicability === preference.applicability)
-      if (previous?.sourceEvidence.some(source => source.evidenceId === evidence.evidenceId)) return
-      if (previous?.revisionHistory?.some(revision => revision.sourceEvidence.some(source => source.evidenceId === evidence.evidenceId))) return
-      if (previous && previous.updatedAt > event.time) return
-      const confirmed = { ...preference, sourceEvidence: [evidence], confirmedAt: event.time }
-      if (previous) await this.update(previous.memoryId, previous.revision, { ...confirmed, recallState: 'enabled' })
-      else await this.createConfirmed({
-        ...confirmed, kind: 'preference', scope: { kind: 'user' }, policyVersion: CONVERSATION_PREFERENCE_POLICY,
-      })
+      const proposed = { ...plan.preference, kind: 'preference', scope: { kind: 'user' }, policyVersion: CONVERSATION_PREFERENCE_POLICY } as const
+      const confirmed = { ...plan.preference, sourceEvidence: [{ ...evidence, sourceKind: 'user-confirmation' as const,
+        confirmationMethod: 'explicit-user' as const }], confirmedAt: event.time }
+      const candidate = { ...proposed, sourceEvidence: [{ ...evidence, sourceKind: 'session-event' as const }] }
+      await this.admit(plan.kind === 'review' ? candidate : plan.kind === 'update' ? { ...plan.previous, ...confirmed } : confirmed)
+      const current = decide()
+      if (!current || current.kind !== plan.kind) return
+      const provider = this.requireProvider()
+      if (current.kind === 'review') await provider.createCandidate(candidate)
+      else if (current.kind === 'create') await provider.createConfirmed({ ...proposed, ...confirmed })
+      else if (plan.kind === 'update' && current.previous.memoryId === plan.previous.memoryId
+        && current.previous.revision === plan.previous.revision) {
+        try {
+          await provider.update(current.previous.memoryId, current.previous.revision, confirmed)
+        } catch (error) {
+          if (!(error instanceof MemoryRevisionConflictError || error instanceof MemoryNotFoundError)) throw error
+          // The queued write lost its target. Never apply the older message to a newer owner edit.
+          const latest = decide()
+          if (latest?.kind === 'update' && latest.previous.memoryId === current.previous.memoryId
+            && latest.previous.revision === current.previous.revision) throw error
+        }
+      }
     })
     this.preferenceWrites = write.then(() => undefined, () => undefined)
     await write

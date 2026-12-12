@@ -1,4 +1,5 @@
 /** Explicit standing preferences stated by the owner in conversation. */
+import { memoryValidityAt, type MemoryId, type MemoryItem } from './types.ts'
 
 /** Records under this policy require an applicability match on each new request. */
 export const CONVERSATION_PREFERENCE_POLICY = 'aevora-conversation-preference-v1'
@@ -11,11 +12,15 @@ const temporary = /^(?:这一次|这次|本次|这一轮|今天|今晚|暂时|�
 export function readConversationPreference(text: string) {
   const statement = text.trim()
   if (/[`]{3}/u.test(statement) || /^(?:[>「“"']|例如|举例|假设|假如|比如|示例|引用|(?:for example|suppose|imagine)\b)/iu.test(statement)) return
-  const match = lasting.exec(statement) ?? lastingEnglish.exec(statement)
+  const unquoted = statement.replace(quotedText, part => ' '.repeat(part.length))
+  const match = lasting.exec(unquoted) ?? lastingEnglish.exec(unquoted)
   if (!match?.groups) return
   const applicability = match.groups.scene?.trim()
-  const content = match.groups.preference?.trim()
-  if (!applicability || !content || temporary.test(applicability) || temporary.test(content)) return
+  const content = statement.slice(match.index + match[0].length - match.groups.preference!.length, match.index + match[0].length).trim()
+  const instruction = content.replace(replacement, '').trim()
+  if (!applicability || !instruction || temporary.test(applicability) || temporary.test(instruction)
+    || declined.test(normalized(applicability)) || /^(?:不|别|停止)/u.test(applicability)) return
+  if (/(?:例如|比如|假设|示例|引用|不是让你|不要记住|别记住|for example|suppose)\s*$/iu.test(unquoted.slice(0, match.index))) return
   if (/[?？]/u.test(statement.slice(match.index, match.index + match[0].length + 1))) return
   return { applicability, content }
 }
@@ -119,4 +124,95 @@ export function matchesConversationScene(applicability: string | undefined, text
   const sentences = text.replace(quotedText, ' ').split(clauseBreak).map(normalized).filter(sentence => !example.test(sentence))
   return normalized(applicability).split(sceneAlternatives).map(terms)
     .some(scene => scene.length > 0 && sentences.some(sentence => matchesScene(scene, sentence)))
+}
+
+function sceneOf(value: string) {
+  const text = normalized(value)
+  const words = terms(text)
+  const actions = words.filter(word => actionByWord.has(word.text))
+  const verb = actions.length === 1 ? actions[0] : undefined
+  const subject = words.filter(word => word !== verb)
+  const action = verb && subject.length && !sceneAlternatives.test(text) ? actionByWord.get(verb.text) : undefined
+  const key = action ? JSON.stringify([action, ...subject.map(word => word.text)]) : JSON.stringify([null, text])
+  return { key, action, subject }
+}
+
+function isStandingPreference(item: MemoryItem): boolean {
+  return item.kind === 'preference' && item.policyVersion === CONVERSATION_PREFERENCE_POLICY
+    && !!item.applicability && item.deletionState === 'active' && item.admissionState !== 'rejected'
+}
+
+const replacement = /^(?:请|麻烦|统一|都|就|直接|\s)*(?:改为|改成|改用|换成|调整为|改回|不再.{1,40}?(?:改[为成用]|而是)|(?:please\s+)?(?:switch to|change to|replace|instead\b))/iu
+const correction = /(?:刚才|之前|原来|上次)[^。！？!?]{0,40}(?:不合适|不对|有误|错了|不喜欢|不适合)/u
+const uncertain = /(?:^|[，,]\s*)(?:请)?(?:也许|或许|可能|有时|如果|假如|除非|只在|只有|仅在|视情况|不确定|考虑|maybe\b|sometimes\b|if\b|unless\b)/iu
+
+/**
+ * @param items - Complete snapshot, including forgotten preferences and pending decisions.
+ * @param statement - Original local owner instruction with a standing scene.
+ * @param at - Time used to exclude expired records.
+ * @returns One update target, a new record, a pending proposal or no change.
+ */
+export function preferenceDecision(items: readonly MemoryItem[], statement: string, at: number) {
+  const preference = readConversationPreference(statement)
+  if (!preference) return
+  const scene = sceneOf(preference.applicability)
+  const related = items.filter(item => isStandingPreference(item) && item.scope.kind === 'user'
+    && sceneOf(item.applicability!).key === scene.key)
+  const live = related.filter(item => item.recallState === 'enabled' && memoryValidityAt(item, at) === 'current')
+  if (live.some(item => normalized(item.content) === normalized(preference.content))) return
+  const previous = live.length === 1 ? live[0] : undefined
+  const prefix = statement.slice(0, statement.indexOf(preference.applicability)).replace(quotedText, ' ')
+  const explicit = replacement.test(preference.content) || correction.test(prefix)
+  const ambiguous = !scene.action || uncertain.test(preference.content.replace(replacement, '').trim())
+  if (previous?.admissionState === 'accepted' && explicit && !ambiguous) {
+    return { kind: 'update' as const, preference, previous }
+  }
+  if (ambiguous || related.length) return { kind: 'review' as const, preference }
+  return { kind: 'create' as const, preference }
+}
+
+/** A set of competing instructions for one owner, action, subject and set of qualifiers. */
+export interface PreferenceReview {
+  readonly items: readonly MemoryItem[]
+}
+
+/**
+ * @param items - Current records, including proposals awaiting owner review.
+ * @param at - Eligibility time for the read.
+ * @returns Disputes for the Memory page and the same per-message selection for retrieval and feedback.
+ */
+export function conversationPreferences(items: readonly MemoryItem[], at: number) {
+  type Group = { scope: string; scene: ReturnType<typeof sceneOf>; items: MemoryItem[] }
+  const groups = new Map<string, Group>()
+  for (const item of items) {
+    if (!isStandingPreference(item) || item.recallState !== 'enabled' || memoryValidityAt(item, at) !== 'current') continue
+    const scope = item.scope.kind === 'user' ? 'user' : 'workspace:' + item.scope.id
+    const scene = sceneOf(item.applicability!)
+    const key = JSON.stringify([scope, scene.key])
+    const group = groups.get(key) ?? { scope, scene, items: [] }
+    group.items.push(item)
+    groups.set(key, group)
+  }
+  const reviews: PreferenceReview[] = []
+  const blocked = new Set<MemoryId>()
+  for (const group of groups.values()) {
+    if (group.items.some(item => item.admissionState === 'candidate')
+      || new Set(group.items.map(item => normalized(item.content))).size > 1) {
+      reviews.push({ items: group.items })
+      for (const item of group.items) blocked.add(item.memoryId)
+    }
+  }
+  function select(text: string) {
+    const selected = new Set<MemoryId>()
+    if (readConversationPreference(text) || (temporary.test(text.trim()) && /(?:时|[，,])\s*(?:请)?(?:先|只|改|不要|别)/u.test(text))) return selected
+    const matching = [...groups.values()].filter(group => group.items.some(item => matchesConversationScene(item.applicability, text)))
+    for (const group of matching) {
+      const { scene } = group
+      if (scene.action && matching.some(other => other.scope === group.scope && other.scene.action === scene.action
+        && other.scene.subject.length > scene.subject.length && containsTerms(scene.subject, other.scene.subject))) continue
+      for (const item of group.items) if (!blocked.has(item.memoryId)) selected.add(item.memoryId)
+    }
+    return selected
+  }
+  return { reviews, blocked, select }
 }

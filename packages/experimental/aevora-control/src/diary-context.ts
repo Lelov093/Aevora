@@ -5,25 +5,17 @@ import type { CognitiveSourceId, EpisodeContextCandidate } from '@deepseek-ai/ds
 import { appendPluginRecord, pluginRecordOf, SessionSeq, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
-import { DIARY_PAGE, PRIVATE_DIARY_PAGE, diaryPage } from './diary-record.ts'
+import { DIARY_PAGE, PRIVATE_DIARY_PAGE, diaryChoice, diaryPage } from './diary-record.ts'
 import { diaryDay } from './diary-day.ts'
 import { contextTerms } from './context-terms.ts'
 
 const CHOICE = 'plugin:aevora-control/diary-context-choice'
-const choice = z.object({ id: z.string(), enabled: z.boolean(), revision: z.int().positive() })
 const row = z.object({
   page: diaryPage, seq: z.int().nonnegative(), enabled: z.boolean(), revision: z.int().nonnegative(),
   replies: z.array(z.object({ paragraph: z.int().positive(), text: z.string(), seq: z.int().nonnegative() })),
 })
 const stateSchema = z.array(row)
 type Entries = z.infer<typeof stateSchema>
-
-declare module '@deepseek-ai/dsh-session/types' {
-  interface PluginRecordMap {
-    /** Current recall preference for one original diary in this Session. */
-    'plugin:aevora-control/diary-context-choice': z.infer<typeof choice>
-  }
-}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -34,7 +26,7 @@ declare module '@deepseek-ai/cordis' {
 function fold(entries: Entries, event: SessionEvent): Entries {
   const record = pluginRecordOf(event)
   if (record?.type === CHOICE) {
-    const value = choice.parse(record.data)
+    const value = diaryChoice.parse(record.data)
     return entries.map(entry => entry.page.id === value.id && value.revision > entry.revision
       ? { ...entry, enabled: value.enabled, revision: value.revision } : entry)
   }

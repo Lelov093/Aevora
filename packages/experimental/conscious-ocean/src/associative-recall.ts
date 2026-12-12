@@ -1,5 +1,5 @@
 /** Direct request cues and bounded, directed traversal over one permission-filtered Memory snapshot. */
-import { CONVERSATION_PREFERENCE_POLICY, TASK_CONTINUATION_POLICY, matchesConversationScene, type MemoryItem, type MemoryRelation } from '@deepseek-ai/dsh-experimental-memory'
+import { CONVERSATION_PREFERENCE_POLICY, TASK_CONTINUATION_POLICY, conversationPreferences, matchesConversationScene, type MemoryItem, type MemoryRelation } from '@deepseek-ai/dsh-experimental-memory'
 import { z } from 'zod'
 
 /** Traversal limits count outgoing relation inspections, including denied and repeated targets. */
@@ -51,9 +51,16 @@ type RecallHit = {
   readonly applicabilityMatches: number
 }
 
-/** @param messages - Newly claimed user-authored text for this request. @returns Matches with message references and evidence counts. */
-export function requestMatcher(messages: readonly RecallQueryMessage[]) {
+/**
+ * @param messages - Newly claimed user-authored text for this request.
+ * @param items - The same source-filtered records used for candidate selection.
+ * @param at - Request preparation time.
+ * @returns Matches with message references and evidence counts.
+ */
+export function requestMatcher(messages: readonly RecallQueryMessage[], items: readonly MemoryItem[], at: number) {
   const queries = messages.map(message => ({ id: message.id, terms: cues(message.text) })).filter(q => q.terms.size)
+  const preferences = conversationPreferences(items, at)
+  const selected = messages.map(message => preferences.select(message.text))
   const sceneHits = new Map<MemoryItem, RecallHit[]>()
   return (item: MemoryItem) => {
     const taskFact = item.policyVersion === TASK_CONTINUATION_POLICY
@@ -61,7 +68,9 @@ export function requestMatcher(messages: readonly RecallQueryMessage[]) {
     if (taskFact || item.policyVersion === CONVERSATION_PREFERENCE_POLICY) {
       const cached = sceneHits.get(item)
       if (cached) return cached
-      const hits = messages.flatMap(message => (!taskFact || message.localOwner) && matchesConversationScene(item.applicability, message.text)
+      const hits = messages.flatMap((message, index) => (taskFact
+        ? message.localOwner && matchesConversationScene(item.applicability, message.text)
+        : selected[index]!.has(item.memoryId))
         ? [{ messageId: message.id, contentMatches: 0, applicabilityMatches: 1 }]
         : [])
       sceneHits.set(item, hits)

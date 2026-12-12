@@ -3,10 +3,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { consciousOceanSessionProjectionDefinition } from './projection.ts'
 import './session-events.ts'
+import { recallFootprint } from './recall-impact.ts'
 import { installActivationTraceProducer } from './trace-producer.ts'
 import type { ActivationTraceProducerOptions } from './trace-producer.ts'
 
 export type * from './types.ts'
+export type { ReadRecallImpact } from './recall-impact.ts'
 export type * from './provider.ts'
 export type * from './projection.ts'
 export type * from './scene-projection.ts'
@@ -52,6 +54,7 @@ export const traceProducerInject = ['memory']
  */
 export async function apply(ctx: Context): Promise<void> {
   await ctx.sessionProjections.register(consciousOceanSessionProjectionDefinition)
+  ctx.provide('consciousOceanFootprint', recallFootprint)
 }
 
 /** Mount the optional Trace Producer when the confirmed Memory service is present. */

@@ -7,10 +7,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-experimental-aevora-identity/client'
 import type { CompanionVoice } from '@deepseek-ai/dsh-experimental-client-ui-voice-input/client'
-import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { z } from 'zod'
 import type { ObservationAnnouncement } from '../observation-sharing.ts'
+import { petChanges, petPlan, petPreferences, type PetControls, type PetDevices, type PetPreferences } from './pet-modes.ts'
 import { projectPetReply, type PetDelivery, type PetReplyRequest } from './pet-reply.ts'
 import { companionMessageSchema, type CompanionMessage } from '../companion-message.ts'
 import { petBindingSchema as bindingSchema, samePetBinding as sameBinding, type PetBinding } from '../pet-binding.ts'
@@ -38,7 +39,7 @@ export interface DesktopPetBridge {
 
 const idSchema = z.string().max(256)
 /** Settings read from the active Aevora Profile. */
-export interface DesktopPetSettings {
+export interface DesktopPetSettings extends Partial<PetPreferences> {
   readonly petBinding: PetBinding
   readonly readingEnabled?: boolean
   readonly diaryEnabled?: boolean
@@ -62,7 +63,7 @@ const petEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('new'), ...expectedTarget }),
   z.object({ kind: z.literal('send'), ...expectedTarget, text: z.string().trim().min(1).max(32_000) }),
   z.object({ kind: z.literal('voice'), binding: bindingSchema,
-    action: z.enum(['start', 'confirm', 'cancel', 'toggleMicrophone', 'toggleSpeaker', 'quiet', 'end']) }),
+    action: z.enum(['start', 'confirm', 'cancel', 'startMicrophone', 'stopMicrophone', 'startSpeaker', 'stopSpeaker', 'quiet', 'textOnly', 'end']) }),
 ])
 type PetCommand = Extract<z.infer<typeof petEvent>, { kind: 'bind' | 'new' | 'send' }>
 type PetVoiceCommand = Extract<z.infer<typeof petEvent>, { kind: 'voice' }>
@@ -72,7 +73,7 @@ export interface PetObservationDialog {
   open(sessionId: SessionId, viewId: string): void
   close(sessionId: SessionId): void
 }
-type PetVoice = Pick<CompanionVoice, 'state' | 'start' | 'confirm' | 'toggleMicrophone' | 'toggleSpeaker'
+type PetVoice = Pick<CompanionVoice, 'state' | 'start' | 'confirm' | 'setMicrophone' | 'setSpeaker'
   | 'stop' | 'settleStop' | 'announceCompletion' | 'announceObservation'>
 
 type NoticeKind = 'bindingUnavailable' | 'sessionUnavailable' | 'workspaceUnavailable' | 'defaultUnavailable'
@@ -97,7 +98,9 @@ interface OpenPet {
   observationSpeech?: AbortController
   quiet?: boolean
   voiceBinding?: PetBinding
-  voiceIssue?: 'voiceSessionRequired' | 'voiceUnavailable'
+  failedStop?: PetVoice
+  failedDevices?: Set<'stopMicrophone' | 'stopSpeaker'>
+  voiceIssue?: 'voiceSessionRequired' | 'voiceUnavailable' | 'petSaveFailed'
 }
 
 interface PendingReply extends PetReplyRequest {
@@ -154,10 +157,86 @@ export class DesktopPetSessions {
   private settled: string | undefined
   private busy = false
   private scheduled = false
-  private springCel = false
+  private theme: 'light' | 'dark' | 'azure-bloom' | 'aevora' | 'aevora-rain' | 'aevora-whale' | undefined
   private readonly unsubscribe: () => void
   private voiceRelease: Promise<void> | undefined
   private readonly announcements = new Set<Promise<void>>()
+
+  private saving = false
+  private readonly devices = createSnapshotStore<PetDevices>({
+    windowId: undefined, ready: false, active: false, microphone: false, speaker: false,
+    canEnable: false, stopping: false, unconfirmed: false, saving: false,
+  })
+
+  /** Device switches operate only on an existing voice session in the displayed pet window. */
+  readonly controls: PetControls = {
+    devices: this.devices,
+    end: windowId => {
+      const pet = this.current
+      if (pet?.id !== windowId) return
+      this.interruptVoice(pet, true)
+      this.schedule()
+    },
+    device: (windowId, device, enabled) => {
+      const pet = this.current
+      if (pet?.id !== windowId || !pet.voiceBinding) return
+      const action = device === 'microphone' ? enabled ? 'startMicrophone' : 'stopMicrophone'
+        : enabled ? 'startSpeaker' : 'stopSpeaker'
+      this.changeVoice(pet, { kind: 'voice', action, binding: pet.voiceBinding })
+    },
+    apply: (changes, revision, stop, windowId) => this.applyPreferences(changes, revision, stop, windowId),
+  }
+
+  private updateDevices(pet?: OpenPet, canEnable = false): void {
+    const voice = pet?.voiceBinding && this.voice?.state.getSnapshot()
+    const next: PetDevices = {
+      windowId: pet?.id, active: !!pet?.voiceBinding || !!pet?.completion || !!pet?.observationSpeech,
+      ready: voice?.phase === 'ready', microphone: !!voice?.microphone, speaker: !!voice?.speaker,
+      canEnable, stopping: !!this.voiceRelease, unconfirmed: !!pet?.failedStop || !!pet?.failedDevices?.size,
+      saving: this.saving,
+    }
+    const previous = this.devices.getSnapshot()
+    if ((Object.keys(next) as (keyof PetDevices)[]).some(key => previous[key] !== next[key])) this.devices.set(next)
+  }
+
+  private async applyPreferences(changes: Partial<PetPreferences>, revision: number | undefined, stop: boolean, windowId?: number) {
+    const pet = this.current
+    const form = this.form.getSnapshot()
+    if (windowId !== pet?.id || form.revision !== revision) return false
+    if (stop && pet) {
+      pet.quiet = true
+      delete pet.companionMessage
+      this.interruptVoice(pet, true)
+      this.schedule()
+    }
+    if (revision === undefined || this.saving || form.status !== 'ready' || !form.value?.petEnabled || !form.writable) return false
+    this.saving = true
+    this.updateDevices(pet)
+    const current = petPreferences(form.value)
+    const next = { ...current, ...changes }
+    const keys = petChanges(current, changes)
+    try {
+      const saved = !keys.length || await this.form.mutate(keys.map(key => ({
+        op: 'set' as const, path: [key], value: next[key],
+      })), revision)
+      if (stop) await this.voiceRelease
+      if (!saved || this.current !== pet || pet?.failedStop) return false
+      if (pet && (stop || changes.petAnnouncements === true)) delete pet.quiet
+      if (changes.petAnnouncements === true && this.voice?.state.getSnapshot().phase === 'quiet') {
+        // Clear the inactive quiet indicator without starting a new voice run.
+        this.voice.stop(false)
+      }
+      if (pet?.voiceIssue === 'petSaveFailed') delete pet.voiceIssue
+      return true
+    } catch (error) {
+      this.ctx.logger.warn('desktop pet: preferences could not be confirmed', error)
+      return false
+    } finally {
+      this.saving = false
+      if (this.current) this.schedule()
+      else this.updateDevices()
+    }
+  }
 
   /** @param ctx - Primary Client services. @param bridge - Local window relay.
    * @param completionText - Localized announcement sampled at completion.
@@ -171,16 +250,22 @@ export class DesktopPetSessions {
     this.sessionStatus = ctx.get('uiSession')?.sessionStatus
     const changed = (): void => { this.schedule() }
     const disposers = [this.form.subscribe(() => { this.revealCompanion?.(undefined); changed() }),
-      ctx.sessions.list.subscribe(changed), ctx.workspaces.list.subscribe(changed),
+      ctx.sessions.list.subscribe(changed), ctx.workspaces.list.subscribe(() => {
+        // Stop before a later baseline can replace an error in the queued view update.
+        if (this.current && ctx.workspaces.list.getSnapshot().state === 'error') this.interruptVoice(this.current)
+        changed()
+      }),
       bridge.subscribe((id, raw) => { this.receive(id, raw) })]
     if (this.sessionStatus !== undefined) disposers.push(this.sessionStatus.subscribe(changed))
     this.unsubscribe = () => { for (const dispose of disposers) dispose() }
   }
 
-  /** @param active - Whether the primary window uses Spring Cel. */
-  setSpringCel(active: boolean): void {
-    if (active === this.springCel) return
-    this.springCel = active
+  /** @param active - Resolved main-window palette. Unknown themes use the ordinary pet styling. */
+  setTheme(active: string | undefined): void {
+    const theme = active === 'light' || active === 'dark' || active === 'azure-bloom' || active === 'aevora'
+      || active === 'aevora-rain' || active === 'aevora-whale' ? active : undefined
+    if (theme === this.theme) return
+    this.theme = theme
     this.schedule()
   }
 
@@ -206,9 +291,10 @@ export class DesktopPetSessions {
     this.schedule()
     return () => {
       off()
+      if (this.voice !== voice) return
       if (this.current !== undefined) {
-        this.cancelCompletion(this.current)
-        this.releaseVoice(this.current)
+        this.interruptVoice(this.current, true)
+        delete this.current.failedStop
       }
       this.voice = undefined
       this.schedule()
@@ -234,7 +320,7 @@ export class DesktopPetSessions {
   reviewNote(sessionId: SessionId, operationId: string): string | undefined {
     const pet = this.current
     const session = pet?.session
-    if (session?.reference.sessionId !== sessionId || pet?.quiet === true) return undefined
+    if (session?.reference.sessionId !== sessionId || pet?.quiet === true || this.form.getSnapshot().value?.petProactive === false) return undefined
     const chat = session.chat?.getSnapshot()
     const forRequest = (id: string) => projectPetReply({ token: id, title: '', sessionId, delivery: 'queued',
       requestId: `approved-image/${id}` as SubmissionHandle['requestId'],
@@ -263,7 +349,9 @@ export class DesktopPetSessions {
     const bound = pet?.session?.binding?.sessionId
     const settings = this.form.getSnapshot()
     if (signal.aborted || pet === undefined || voice === undefined || pet.quiet === true || this.busy
+      || this.voiceRelease || pet.failedStop || this.ctx.workspaces.list.getSnapshot().state !== 'idle'
       || pet.observationSpeech !== undefined || bound === undefined || bound !== sessionId
+      || settings.value?.petAnnouncements === false || settings.value?.petProactive === false
       || settings.status !== 'ready' || settings.value?.petEnabled !== true || settings.value.petBinding.sessionId !== sessionId
       || (!speakerOnly && (pet.voiceBinding === undefined || !sameBinding(pet.voiceBinding, settings.value.petBinding)))) {
       return Promise.resolve()
@@ -278,8 +366,10 @@ export class DesktopPetSessions {
     }).finally(() => {
       delete pet.observationSpeech
       this.announcements.delete(announcementTask)
+      this.schedule()
     })
     this.announcements.add(announcementTask)
+    this.schedule()
     return announcementTask
   }
 
@@ -298,10 +388,11 @@ export class DesktopPetSessions {
     if (pet === undefined) return
     pet.lifetime.abort()
     this.releaseSession(pet)
+    this.updateDevices()
   }
 
   private releaseSession(pet: OpenPet): void {
-    this.releaseVoice(pet)
+    this.releaseVoice(pet, true)
     const session = pet.session
     delete pet.session
     if (session !== undefined) this.observations?.close(session.reference.sessionId)
@@ -309,15 +400,36 @@ export class DesktopPetSessions {
     session?.reference.release()
   }
 
-  private releaseVoice(pet: OpenPet): void {
+  private interruptVoice(pet: OpenPet, retry = false): void {
+    if (pet.reply) pet.reply.completion = 'handled'
+    this.releaseVoice(pet, retry)
+  }
+
+  private releaseVoice(pet: OpenPet, retry = false): void {
     this.cancelCompletion(pet)
     pet.observationSpeech?.abort()
-    if (pet.voiceBinding !== undefined && this.voice !== undefined) {
-      this.voice.stop()
-      this.voiceRelease = this.voice.settleStop()
-    }
+    const voice = this.voice
+    const owned = pet.voiceBinding !== undefined
     delete pet.voiceBinding
+    delete pet.failedDevices
     delete pet.voiceIssue
+    if (!voice || this.voiceRelease || (!owned && !(retry && pet.failedStop === voice))) return
+    delete pet.failedStop
+    const release = this.stopVoice(pet, voice).finally(() => {
+      this.voiceRelease = undefined
+      this.schedule()
+    })
+    this.voiceRelease = release
+  }
+
+  private async stopVoice(pet: OpenPet, voice: PetVoice): Promise<void> {
+    try {
+      voice.stop(pet.quiet === true)
+      await voice.settleStop()
+    } catch (error) {
+      if (this.voice === voice) pet.failedStop = voice
+      this.ctx.logger.warn('desktop pet: voice release could not be confirmed', error)
+    }
   }
 
   private cancelCompletion(pet: OpenPet): void {
@@ -342,8 +454,9 @@ export class DesktopPetSessions {
     if (event.kind === 'detach') { this.close(); return }
     if (event.kind === 'catalogue') { pet.catalogue = event.shown; this.schedule(); return }
     if (event.kind === 'companion-message') {
-      const binding = this.form.getSnapshot().value?.petBinding
-      if (!pet.quiet && binding?.sessionId === event.message.sessionId) {
+      const settings = this.form.getSnapshot().value
+      if (!pet.quiet && settings?.petText !== 'off' && settings?.petProactive !== false
+        && settings?.petBinding.sessionId === event.message.sessionId) {
         pet.companionMessage = event.message
         this.schedule()
       }
@@ -398,51 +511,78 @@ export class DesktopPetSessions {
   }
 
   private changeVoice(pet: OpenPet, event: PetVoiceCommand): void {
-    const binding = this.form.getSnapshot().value?.petBinding ?? emptyBinding
-    if (!sameBinding(binding, event.binding)) return
-    delete pet.voiceIssue
+    const form = this.form.getSnapshot()
+    const binding = form.value?.petBinding ?? emptyBinding
+    if (!sameBinding(binding, event.binding) || (pet.voiceBinding && !sameBinding(pet.voiceBinding, binding))) return
     const voice = this.voice
-    const session = pet.session
-    if (event.action === 'quiet') {
-      pet.quiet = true
-      delete pet.companionMessage
-      this.cancelCompletion(pet)
-      pet.observationSpeech?.abort()
-      if (pet.voiceBinding !== undefined) voice?.stop(true)
-    } else if (event.action === 'start') {
-      const target = this.target(binding)
-      const sessionId = target.session?.id
-      if (sessionId === undefined || session?.binding === undefined || session.reference.sessionId !== sessionId) {
-        pet.voiceIssue = 'voiceSessionRequired'
-      } else if (voice === undefined || target.workspaces.state !== 'idle' || this.busy) {
-        pet.voiceIssue = 'voiceUnavailable'
-      } else if (voice.state.getSnapshot().phase === 'idle' || voice.state.getSnapshot().phase === 'quiet') {
-        delete pet.quiet
-        this.cancelCompletion(pet)
-        pet.voiceBinding = binding
-        voice.start(sessionId, (requestId, transcript) => {
-          const reply: PendingReply = { binding, sessionId, requestId, token: requestId,
-            title: transcript.replace(/\s+/g, ' ').slice(0, 96), delivery: 'sending', completion: 'handled' }
-          if (this.current === pet && pet.voiceBinding === binding) {
+    const action = event.action
+    delete pet.voiceIssue
+    if (action === 'quiet' || action === 'textOnly') {
+      const changes = action === 'textOnly' ? petPlan('quiet').changes
+        : { ...petPlan('focus').changes, ...(form.value?.petText === 'off' && { petText: 'off' as const }) }
+      void this.applyPreferences(changes, form.revision, true, pet.id).then(saved => {
+        if (!saved && this.current === pet && !this.saving) {
+          pet.voiceIssue = 'petSaveFailed'
+          this.schedule()
+        }
+      })
+    } else if (action === 'cancel' || action === 'end') {
+      if (pet.voiceBinding || pet.failedStop) this.interruptVoice(pet, true)
+    } else if (action === 'stopMicrophone' || action === 'stopSpeaker') {
+      if (pet.voiceBinding && voice) {
+        const microphone = action === 'stopMicrophone'
+        try {
+          if (microphone) voice.setMicrophone(false)
+          else {
             this.cancelCompletion(pet)
             pet.observationSpeech?.abort()
-            delete pet.companionMessage
-            pet.reply = reply
-            this.schedule()
+            voice.setSpeaker(false)
           }
-          return (delivery) => { reply.delivery = delivery; this.schedule() }
-        })
+          if (voice.state.getSnapshot()[microphone ? 'microphone' : 'speaker']) (pet.failedDevices ??= new Set()).add(action)
+          else pet.failedDevices?.delete(action)
+        } catch (error) {
+          (pet.failedDevices ??= new Set()).add(action)
+          this.ctx.logger.warn('desktop pet: device release could not be confirmed', error)
+        }
       }
-    } else if (voice !== undefined && pet.voiceBinding !== undefined && sameBinding(pet.voiceBinding, binding)) {
-      switch (event.action) {
-        case 'confirm': if (session?.binding !== undefined) voice.confirm(session.reference.sessionId); break
-        case 'toggleMicrophone': voice.toggleMicrophone(); break
-        case 'toggleSpeaker': voice.toggleSpeaker(); break
-        case 'cancel':
-        case 'end': this.releaseVoice(pet); break
+    } else {
+      const target = this.target(binding)
+      const sessionId = target.session?.id
+      const session = pet.session
+      if (this.voiceRelease || pet.failedStop || pet.failedDevices?.size || this.saving) return
+      if (!target.ready || form.status !== 'ready' || !form.writable || !form.value?.petEnabled || !voice || this.busy) {
+        pet.voiceIssue = 'voiceUnavailable'
+      } else if (!sessionId || !session?.binding || session.failed || session.reference.sessionId !== sessionId
+        || session.binding.session.getSnapshot().removed) {
+        pet.voiceIssue = 'voiceSessionRequired'
+      } else if (action === 'start') {
+        const { phase } = voice.state.getSnapshot()
+        if (phase === 'idle' || phase === 'quiet') this.startVoice(pet, voice, sessionId, { ...binding })
+      } else if (pet.voiceBinding) {
+        if (action === 'confirm') voice.confirm(sessionId)
+        else if (action === 'startMicrophone') voice.setMicrophone(true)
+        else voice.setSpeaker(true)
       }
     }
     this.schedule()
+  }
+
+  private startVoice(pet: OpenPet, voice: PetVoice, sessionId: SessionId, binding: PetBinding): void {
+    delete pet.quiet
+    this.cancelCompletion(pet)
+    pet.voiceBinding = binding
+    voice.start(sessionId, (requestId, transcript) => {
+      const reply: PendingReply = { binding, sessionId, requestId, token: requestId,
+        title: transcript.replace(/\s+/g, ' ').slice(0, 96), delivery: 'sending', completion: 'handled' }
+      if (this.current === pet && pet.voiceBinding === binding) {
+        this.cancelCompletion(pet)
+        pet.observationSpeech?.abort()
+        delete pet.companionMessage
+        pet.reply = reply
+        this.schedule()
+      }
+      return (delivery) => { reply.delivery = delivery; this.schedule() }
+    })
   }
 
   private target(binding: PetBinding) {
@@ -454,7 +594,8 @@ export class DesktopPetSessions {
     const owner = session === undefined ? undefined : ownerOf(session.id, workspaces.items)
     const destination = binding.workspaceId === '' ? owner : workspace
     const validSession = session !== undefined && (binding.workspaceId === '' || workspace?.sessionIds.includes(session.id))
-    return { list, workspaces, sessions, workspace, destination, session: validSession ? session : undefined }
+    const ready = list.phase === 'ready' && workspaces.phase === 'ready' && workspaces.state === 'idle'
+    return { ready, workspaces, sessions, workspace, destination, session: validSession ? session : undefined }
   }
 
   private schedule(): void {
@@ -470,19 +611,27 @@ export class DesktopPetSessions {
   private publish(pet: OpenPet): void {
     const form = this.form.getSnapshot()
     const binding = form.value?.petBinding ?? emptyBinding
-    if (form.value?.petCompletion !== 'spoken') this.cancelCompletion(pet)
+    const automatic = !pet.quiet && form.value?.petAnnouncements !== false
+    const proactive = !pet.quiet && form.value?.petProactive !== false
+    const text = form.value?.petText ?? 'all'
+    if (!automatic || form.value?.petCompletion !== 'spoken') this.cancelCompletion(pet)
+    if (!automatic || !proactive) pet.observationSpeech?.abort()
+    if (!proactive || text === 'off') delete pet.companionMessage
     const target = this.target(binding)
     if (pet.companionMessage && pet.companionMessage.sessionId !== target.session?.id) delete pet.companionMessage
-    const catalogueReady = target.list.phase === 'ready' && target.workspaces.phase === 'ready'
-      && target.workspaces.state === 'idle'
-    if (pet.voiceBinding !== undefined && (!sameBinding(pet.voiceBinding, binding) || form.status === 'unavailable')) this.releaseVoice(pet)
+    const catalogueReady = target.ready
+    const unavailable = form.status === 'unavailable' || (form.status === 'ready' && (!form.writable || !form.value?.petEnabled))
+    if (unavailable || target.workspaces.state === 'error' || pet.session?.failed
+      || pet.session?.binding?.session.getSnapshot().removed || (pet.voiceBinding && !sameBinding(pet.voiceBinding, binding))) {
+      this.interruptVoice(pet)
+    }
     if (catalogueReady) this.followSession(pet, target.session?.id)
     const session = pet.session
-    const usable = catalogueReady && session !== undefined && session.binding !== undefined && !session.failed
+    const usable = catalogueReady && session?.binding !== undefined && !session.failed && !session.binding.session.getSnapshot().removed
     const identity = usable ? this.identity?.effective(session.identity?.getSnapshot()) : undefined
     const selectionProblem = binding.workspaceId !== '' && target.workspace === undefined ? 'workspaceUnavailable'
       : binding.sessionId !== '' && (target.session === undefined || session?.failed === true) ? 'sessionUnavailable' : undefined
-    const status = form.status === 'unavailable' || (form.status === 'ready' && !form.writable) ? 'unavailable'
+    const status = unavailable ? 'unavailable'
       : catalogueReady && form.status === 'ready' ? 'ready' : 'loading'
     const showCatalog = status === 'ready' && pet.catalogue
     const pending = pet.reply
@@ -500,7 +649,8 @@ export class DesktopPetSessions {
       : projectPetReply(pet.reply, session?.reference.sessionId === pet.reply.sessionId ? chat : undefined, waiting)
     if (reply?.phase === 'replied' && pet.reply?.completion === 'pending') {
       pet.reply.completion = 'handled'
-      if (!pet.quiet && form.status === 'ready' && form.value?.petCompletion === 'spoken' && this.voice !== undefined) {
+      if (automatic && !pet.failedStop && !this.voiceRelease && form.status === 'ready'
+        && form.value?.petCompletion === 'spoken' && this.voice !== undefined) {
         const completion = new AbortController()
         pet.completion = completion
         const release = this.voice.announceCompletion(this.completionText(), completion.signal).catch((error: unknown) => {
@@ -508,12 +658,18 @@ export class DesktopPetSessions {
         }).finally(() => {
           if (pet.completion === completion) delete pet.completion
           this.announcements.delete(release)
+          this.schedule()
         })
         this.announcements.add(release)
       }
     }
+    const final = reply?.phase === 'replied' || reply?.phase === 'stopped' || reply?.phase === 'unfinished'
+    const important = reply?.phase === 'waiting' || reply?.phase === 'failed' || reply?.phase === 'unknown'
+      || reply?.phase === 'blocked' || reply?.phase === 'checkSession'
+    const visible = important || text === 'all' || (text === 'results' && final)
+    this.updateDevices(pet, usable && status === 'ready' && !this.busy && !this.saving)
     void this.bridge.publish(pet.id, {
-      status, binding, springCel: this.springCel, busy: this.busy, settled: this.settled, notice: this.notice,
+      status, binding, theme: this.theme, busy: this.busy, settled: this.settled, notice: this.notice,
       catalogue: showCatalog, opened: pet.opened,
       selectionProblem: catalogueReady ? selectionProblem : undefined,
       destination: target.destination === undefined ? undefined : { id: target.destination.workspaceId, title: target.destination.title },
@@ -522,13 +678,18 @@ export class DesktopPetSessions {
       observationReady: usable && this.observations !== undefined,
       identity,
       latest: usable ? latestMessage(chat) : undefined,
-      reply: pet.companionMessage === undefined ? reply : {
+      reply: pet.companionMessage === undefined ? (!visible && reply
+        ? { token: reply.token, sessionId: reply.sessionId, phase: reply.phase, hidden: true } : reply) : {
         token: pet.companionMessage.id, messageId: pet.companionMessage.id, sessionId: pet.companionMessage.sessionId,
         title: pet.companionMessage.speaker, text: pet.companionMessage.text, phase: 'replied', companion: true,
       },
-      voice: pet.quiet ? { phase: 'quiet', microphone: false, listening: false, speaker: false }
+      voice: this.voiceRelease || pet.failedStop ? undefined
+        : !automatic && !proactive && !pet.voiceBinding ? { phase: 'quiet', microphone: false, listening: false, speaker: false }
         : pet.voiceBinding === undefined ? undefined : this.voice?.state.getSnapshot(),
-      voiceIssue: pet.voiceIssue,
+      textOnly: !pet.quiet && !automatic && !proactive && text === 'all' && !pet.voiceBinding,
+      saving: this.saving,
+      voiceIssue: this.voiceRelease ? 'voiceStopping' : pet.failedStop ? 'voiceStopFailed'
+        : pet.failedDevices?.size ? 'deviceStopFailed' : pet.voiceIssue,
       suggestions: showCatalog ? target.sessions.map(row => ({
         id: row.id, title: row.displayTitle, current: row.retainedBy.mainView !== undefined,
       })) : [],
@@ -561,7 +722,7 @@ export class DesktopPetSessions {
     const binding = form.value?.petBinding ?? emptyBinding
     const target = this.target(binding)
     if (!sameBinding(binding, action.binding)) return { kind: 'bindingChanged' }
-    if (target.list.phase !== 'ready' || target.workspaces.phase !== 'ready' || target.workspaces.state !== 'idle') {
+    if (!target.ready) {
       return { kind: 'bindingUnavailable' }
     }
     if (!form.writable) return { kind: 'bindingUnavailable' }

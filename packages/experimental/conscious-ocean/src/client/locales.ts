@@ -1,11 +1,13 @@
 /** Localized copy for the Aevora Cognitive Space viewport. */
 
 import type { ActivationStage, ActivationTraceEvent } from '../types.ts'
+import { recallEn, recallZh } from './recall-copy.ts'
 import type { PacketLevel } from './display-projection.ts'
 
 export const NS = 'consciousOcean'
 
 export const en = {
+  ...recallEn,
   worldDirectory:'Shared source regions', areaPersona:'Persona', areaMemory:'Memory', areaGoal:'Goal', areaPlan:'Plan', areaSkill:'Skill', areaTool:'Tool', areaSession:'Session', areaEnvironment:'Environment',
   traceDecisions:'Source decisions', replaySteps:'Replay steps', findSource:'Find an area or source', findDecision:'Find a decision', findInput:'Find an input', findStep:'Find a step', findRequest:'Search requests', clearSearch:'Clear search',
   noMatches:'No matches', noMapSource:'No map source', mapPending:'Source map unavailable', mapSources:'{n} map sources', inputOnly:'Request input only',
@@ -36,6 +38,7 @@ export const en = {
   callMain: "Conversation",
   callDiary: "Diary",
   callWorkMethod: "Work method proposal",
+  callMission: "Delegated task",
   callCompaction: "History summary",
   callQq: "QQ decision",
   callTitle: "Chat title",
@@ -95,8 +98,8 @@ export const en = {
   expandText: "Expand full text",
   readMessageSources: "Sources for message {n}",
   adapterVerified: "Reconstructed from the local adapter receipt",
-  historyRecallExcluded: "Forgotten sources excluded from history event #{seq}.",
-  historyRecallBlockExcluded: "Automatic recall event #{seq} excluded after forgetting.",
+  historyRecallExcluded: "Outdated, unavailable or duplicate excerpts were removed from recall event #{seq}.",
+  historyRecallBlockExcluded: "Automatic recall event #{seq} was excluded from this request.",
   openInspector: "Open inspector",
   objectDetails: "Object details",
   requestInputs: "Ordered inputs",
@@ -382,6 +385,7 @@ export const en = {
 } as const
 
 export const zh = {
+  ...recallZh,
   worldDirectory:'共享来源分区', areaPersona:'人设', areaMemory:'记忆', areaGoal:'目标', areaPlan:'计划', areaSkill:'技能', areaTool:'工具', areaSession:'会话', areaEnvironment:'环境',
   traceDecisions:'来源决策', replaySteps:'回放步骤', findSource:'查找分区或来源', findDecision:'查找决策', findInput:'查找输入', findStep:'查找步骤', findRequest:'搜索请求', clearSearch:'清除搜索',
   noMatches:'没有匹配记录', noMapSource:'暂无星图来源', mapPending:'来源星图尚不可用', mapSources:'星图来源 · {n}', inputOnly:'仅见请求输入',
@@ -412,6 +416,7 @@ export const zh = {
   callMain: "主对话",
   callDiary: "写日记",
   callWorkMethod: "工作方法提炼",
+  callMission: "长期目标子任务",
   callCompaction: "压缩摘要",
   callQq: "QQ 决策",
   callTitle: "会话标题",
@@ -471,8 +476,8 @@ export const zh = {
   expandText: "展开全文",
   readMessageSources: "查看第 {n} 条消息的来源",
   adapterVerified: "依据本地适配器实收回执重建",
-  historyRecallExcluded: "历史片段 #{seq} 中已遗忘的来源已排除。",
-  historyRecallBlockExcluded: "自动召回片段 #{seq} 已因遗忘排除。",
+  historyRecallExcluded: "已从自动回忆 #{seq} 中移除过期、不可用或重复的片段。",
+  historyRecallBlockExcluded: "本次请求已排除整条自动召回片段 #{seq}。",
   openInspector: "打开检查器",
   objectDetails: "对象详情",
   requestInputs: "输入顺序",

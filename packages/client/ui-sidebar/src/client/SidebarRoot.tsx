@@ -411,9 +411,8 @@ export function SidebarRoot({
         {copiedToast !== null && (
           <Toast key={copiedToast} tone="success" text={t('version.copied')} onDone={() => { setCopiedToast(null) }} />
         )}
-
-
       </div>
+      <div className={css.skyScene} data-sidebar-scenery aria-hidden="true" />
     </div>
   )
 }

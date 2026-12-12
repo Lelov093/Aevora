@@ -13,6 +13,15 @@ export interface EpisodeContextCandidate {
   readonly text: string
 }
 
+/**
+ * @param sourceId - Stable Memory or Session source, including the original page sequence for a diary.
+ * @param diary - The selected paragraph, independent of subsequent clarifications.
+ * @returns Identity shared by candidate admission and automatic history reconciliation.
+ */
+export function recallKey(sourceId: string, diary?: DiaryRecallReference): string {
+  return diary ? JSON.stringify([sourceId, diary.paragraph]) : sourceId
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**

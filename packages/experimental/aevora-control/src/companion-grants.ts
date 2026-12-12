@@ -301,8 +301,9 @@ export class CompanionDraftGrants extends Service {
 
   /**
    * @param ctx - Aevora plugin context owning the grant store.
+   * @param presentation - Live Profile preferences for opening a pet bubble.
    */
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly presentation: { showBubble(): boolean }) {
     super(ctx, 'aevoraCompanionGrants')
     this.owner = ctx.fiber
   }
@@ -1029,7 +1030,7 @@ export class CompanionDraftGrants extends Service {
     const presenterOwner = this.ctx.get('aevoraCompanions')
     const desktopReady = this.activeTable !== undefined && this.ctx.profileContext.name === 'desktop'
       && presenterOwner?.cardForChat(chat)?.partnerId === owner.partnerId && presenterOwner.selected() === owner.partnerId
-    const presentation = desktopReady ? await offerToDesktop(message) : 'unavailable'
+    const presentation = desktopReady && this.presentation.showBubble() ? await offerToDesktop(message) : 'unavailable'
     return { kind: 'ok', value: { message, seq, presentation } }
   }
 

@@ -43,6 +43,12 @@ import css from './InputBar.module.css'
 
 export type InputBarProps = ComposerBarProps
 
+const receiptDuration = new Map([
+  ['aevora', 380],
+  ['aevora-rain', 620],
+  ['aevora-whale', 1020],
+])
+
 export const InputBar = memo(function InputBar({
   useSession, useInput, inputActions, keyboard, addFiles, removeAttachment, resolveDraftAttachments,
   retryFileUpload,
@@ -61,13 +67,24 @@ export const InputBar = memo(function InputBar({
     const previous = observedReceipt.current
     observedReceipt.current = { sessionId, receipt }
     const effect = sendFeedback.current
+    const theme = document.body.dataset.dsTheme
     if (previous.sessionId !== sessionId || receipt === undefined || receipt === previous.receipt
-      || effect === null || document.body.dataset.dsTheme !== 'aevora') return
-    effect.setAttribute('data-active', '')
-    const timer = window.setTimeout(() => { effect.removeAttribute('data-active') }, 380)
-    return () => {
+      || effect === null || theme === undefined) return
+    const duration = receiptDuration.get(theme)
+    if (duration === undefined) return
+    effect.dataset.active = theme
+    const observer = new MutationObserver(records => {
+      if (document.body.dataset.dsTheme !== theme || records.some(record => record.oldValue !== theme)) clear()
+    })
+    const timer = window.setTimeout(clear, duration)
+    observer.observe(document.body, { attributeFilter: ['data-ds-theme'], attributeOldValue: true })
+    function clear(): void {
+      observer.disconnect()
       window.clearTimeout(timer)
-      effect.removeAttribute('data-active')
+      effect?.removeAttribute('data-active')
+    }
+    return () => {
+      clear()
       // Commit the removed animation before a second rapid receipt reuses this glyph.
       void effect.offsetWidth
     }
@@ -392,7 +409,7 @@ export const InputBar = memo(function InputBar({
             <rect x="3" y="3" width="10" height="10" rx="3" fill="currentColor" />
           </svg>
         ) : (
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
+          <svg className={css.sendArrow} viewBox="0 0 16 16" width="16" height="16" aria-hidden>
             <path d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z" fill="currentColor" />
           </svg>
         )}

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session/types'
 import type { OceanInputMessage, OceanRequestEnvelope, OceanRequestInput } from './request-input.ts'
-import { hasRecallLayout, recallLayouts, type SavedRecallLocation } from './recall-layout.ts'
+import { hasRecallLayout, recallEvidence, type SavedRecallLocation } from './recall-layout.ts'
 
 const seq = z.int().nonnegative()
 const sections = z.object({ eventSeq: seq, sections: z.array(z.object({ name: z.string(), length: seq })) })
@@ -11,8 +11,6 @@ const runtimeSnapshot = z.object({
   form: z.literal('snapshot'),
   sections: z.array(z.object({ name: z.string(), text: z.string() })),
 })
-const page = z.object({ id: z.string(), paragraphs: z.array(z.string()), recall: z.literal('candidate').optional() })
-const choice = z.object({ id: z.string(), enabled: z.boolean(), revision: z.int().positive() })
 
 /** Location in the admitted message. A withheld source carries no text. */
 export interface InputSource {
@@ -20,6 +18,7 @@ export interface InputSource {
   readonly id: string
   readonly status: 'located' | 'detail-missing' | 'withheld'
   readonly revision?: number
+  readonly fragmentId?: string
   readonly start?: number
   readonly end?: number
   readonly diary?: SavedRecallLocation['diary']
@@ -40,34 +39,15 @@ export interface ReviewedMessage extends OceanInputMessage {
  * @returns message inspector retaining only authorized recall text.
  */
 export function requestSourceReader(sessionId: SessionId, events: readonly SessionEvent[], complete: boolean) {
-  const layouts = recallLayouts(events)
+  const { layouts, choicesReadable, paragraph } = recallEvidence(sessionId, events, complete)
   const prompts = new Map<number, z.infer<typeof sections>['sections']>()
-  const pages = new Map<number, z.infer<typeof page>>()
-  const choices = new Map<string, z.infer<typeof choice>>()
   const original = new Map(events.map(event => [Number(event.seq), event]))
   const manifest = new Map<string, NonNullable<Extract<SessionEvent, { type: 'cognition/trace-end' }>['data']['manifest']>>()
-  let choicesReadable = complete
   for (const event of events) {
     if (event.type === 'cognition/trace-end' && event.data.manifest) manifest.set(event.data.manifest.manifestId, event.data.manifest)
-    if (event.ignorable !== true) continue
-    switch (String(event.type)) {
-      case 'plugin:conscious-ocean/system-sections': {
-        const data = sections.safeParse(event.data).data
-        if (data && data.eventSeq < event.seq) prompts.set(data.eventSeq, data.sections)
-        break
-      }
-      case 'plugin:aevora-control/diary-page':
-      case 'plugin:aevora-control/private-diary': {
-        const data = page.safeParse(event.data).data
-        if (data) pages.set(event.seq, data)
-        break
-      }
-      case 'plugin:aevora-control/diary-context-choice': {
-        const data = choice.safeParse(event.data).data
-        if (!data) choicesReadable = false
-        else if (data.revision > (choices.get(data.id)?.revision ?? 0)) choices.set(data.id, data)
-        break
-      }
+    if (event.ignorable === true && String(event.type) === 'plugin:conscious-ocean/system-sections') {
+      const data = sections.safeParse(event.data).data
+      if (data && data.eventSeq < event.seq) prompts.set(data.eventSeq, data.sections)
     }
   }
 
@@ -93,17 +73,24 @@ export function requestSourceReader(sessionId: SessionId, events: readonly Sessi
       const visible: string[] = []
       sources = ranges.map(r => {
         const ref = r.diary
-        const p = ref && pages.get(ref.pageSeq)
-        const allowed = r.sourceId.startsWith('memory:') && !ref || !!(ref && p && choicesReadable
-          && ref.sessionId === sessionId && ref.pageSeq < eventSeq && r.sourceId === 'diary:' + sessionId + ':' + ref.pageSeq
-          && p.id === ref.pageId && p.paragraphs[ref.paragraph - 1] !== undefined && (choices.get(p.id)?.enabled ?? p.recall === 'candidate'))
+        const excerpt = paragraph(r, eventSeq)
+        const allowed = r.sourceId.startsWith('memory:') && !ref || excerpt !== undefined
         if (allowed) visible.push(body.slice(r.start, r.end))
         return { kind: ref ? 'diary' : r.sourceId.startsWith('memory:') ? 'memory' : 'episode', id: r.sourceId,
           revision: r.revision, status: allowed ? 'located' : 'withheld',
-          ...(allowed ? { start: r.start, end: r.end, ...(ref && p && { diary: ref, paragraphText:p.paragraphs[ref.paragraph-1]! }) } : {}) }
+          ...(allowed ? { fragmentId: r.fragmentId, start: r.start, end: r.end, ...(ref && excerpt && { diary: ref, paragraphText: excerpt.text }) } : {}) }
       })
       if (sources.some(s => s.status === 'withheld')) {
-        return { eventSeq, message: { ...message, content: visible.length ? [{ type: 'text', text: visible.join('\n\n') }] : [] } as Message, sources }
+        // Once a protected range is removed, all offsets must index the remaining text.
+        let start = 0
+        const filtered = sources.map(s => {
+          if (s.status !== 'located' || s.start === undefined || s.end === undefined) return s
+          const end = start + s.end - s.start
+          const located = { ...s, start, end }
+          start = end + 2
+          return located
+        })
+        return { eventSeq, message: { ...message, content: visible.length ? [{ type: 'text', text: visible.join('\n\n') }] : [] } as Message, sources: filtered }
       }
     } else if (String(source.kind) === 'compact-checkpoint') {
       const refs = original.get(eventSeq)?.sourceEventSeqs ?? []

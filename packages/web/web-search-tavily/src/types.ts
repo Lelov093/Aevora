@@ -22,6 +22,7 @@ export interface TavilyResult {
 
 /** Tavily Search response envelope. */
 export interface TavilySearchResponse {
+  usage?: { credits?: number }
   answer?: string | null
   results?: TavilyResult[]
 }

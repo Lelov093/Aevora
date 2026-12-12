@@ -56,8 +56,22 @@
       <section id="details" hidden aria-labelledby="choices-label">
         <header><span id="choices-label"></span><button id="back" type="button">←</button></header>
         <p id="persona" hidden></p>
-        <label><span id="workspace-label"></span><select id="workspace"></select></label>
-        <label><span id="session-label"></span><select id="session"></select></label>
+        <div class="choice">
+          <div class="choice-field">
+            <span id="workspace-label"></span>
+            <button id="workspace" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="workspace-menu"
+              aria-labelledby="workspace-label workspace" disabled></button>
+          </div>
+          <div id="workspace-menu" class="choice-menu" role="menu" aria-labelledby="workspace-label" hidden></div>
+        </div>
+        <div class="choice">
+          <div class="choice-field">
+            <span id="session-label"></span>
+            <button id="session" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="session-menu"
+              aria-labelledby="session-label session" disabled></button>
+          </div>
+          <div id="session-menu" class="choice-menu" role="menu" aria-labelledby="session-label" hidden></div>
+        </div>
         <p id="destination"></p>
         <div class="detail-actions"><button id="bind" type="button"></button><button id="new" type="button"></button></div>
         <details id="recent"><summary id="recent-label"></summary><p id="message"></p><small id="message-id"></small></details>
@@ -65,6 +79,7 @@
         <button id="observe-session" type="button" hidden></button>
         <div id="voice-detail-actions" class="detail-actions" hidden>
           <button id="quiet-voice" type="button"></button>
+          <button id="restore-text" type="button" hidden></button>
           <button id="collapse-details" type="button"></button>
           <button id="close-details" type="button"></button>
         </div>

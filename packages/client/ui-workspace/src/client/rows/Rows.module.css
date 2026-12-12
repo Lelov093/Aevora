@@ -353,11 +353,15 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-:global(body[data-ds-theme='aevora']) .sessionRow.selected {
+:global(body[data-ds-theme='aevora']) .sessionRow.selected,
+:global(body[data-ds-theme='aevora-rain']) .sessionRow.selected,
+:global(body[data-ds-theme='aevora-whale']) .sessionRow.selected {
   background: var(--dsw-specific-session-selected-fill);
 }
 
-:global(body[data-ds-theme='aevora']) .sessionRow.selected:not(.dropBefore) {
+:global(body[data-ds-theme='aevora']) .sessionRow.selected:not(.dropBefore),
+:global(body[data-ds-theme='aevora-rain']) .sessionRow.selected:not(.dropBefore),
+:global(body[data-ds-theme='aevora-whale']) .sessionRow.selected:not(.dropBefore) {
   position: relative;
   isolation: isolate;
   background: transparent;
@@ -365,7 +369,9 @@
 }
 
 /* Give the painted face a slanted end while the row and focus ring keep their full box. */
-:global(body[data-ds-theme='aevora']) .sessionRow.selected:not(.dropBefore)::before {
+:global(body[data-ds-theme='aevora']) .sessionRow.selected:not(.dropBefore)::before,
+:global(body[data-ds-theme='aevora-rain']) .sessionRow.selected:not(.dropBefore)::before,
+:global(body[data-ds-theme='aevora-whale']) .sessionRow.selected:not(.dropBefore)::before {
   content: '';
   position: absolute;
   inset: 0 4px;
@@ -377,14 +383,18 @@
   pointer-events: none;
 }
 
-:global(body[data-ds-theme='aevora']) .selected {
+:global(body[data-ds-theme='aevora']) .selected,
+:global(body[data-ds-theme='aevora-rain']) .selected,
+:global(body[data-ds-theme='aevora-whale']) .selected {
   color: var(--dsw-specific-session-selected-color);
   --dsw-alias-label-tertiary: currentColor;
   --dsw-alias-label-caption: currentColor;
   --dsw-alias-label-secondary: currentColor;
 }
 
-:global(body[data-ds-theme='aevora']) .selected .renameInput {
+:global(body[data-ds-theme='aevora']) .selected .renameInput,
+:global(body[data-ds-theme='aevora-rain']) .selected .renameInput,
+:global(body[data-ds-theme='aevora-whale']) .selected .renameInput {
   color: var(--aevora-ink);
 }
 
@@ -510,4 +520,51 @@
     animation: none;
     transition: none;
   }
+}
+
+:global(body[data-ds-theme='aevora-rain']) .selected,
+:global(body[data-ds-theme='aevora-whale']) .selected {
+  text-shadow: none;
+  --dsw-alias-label-primary: #471d35;
+  --dsw-alias-interactive-bg-hover: #8c3e5c26;
+  --dsw-focus-ring-color: #692242;
+  --dsw-alias-state-business-primary: #65213f;
+  font-weight: 600;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .renameInput {
+  color: var(--aevora-ink);
+  border-color: var(--aevora-focus);
+}
+
+@media (hover: hover) {
+  :global(body[data-ds-theme='aevora-rain']) .sessionRow:not(.selected):hover,
+  :global(body[data-ds-theme='aevora-rain']) .projectRow:hover {
+    background: #ffe5f22b;
+  }
+}
+
+:global(body[data-ds-theme='aevora-rain']) .sessionRow:not(.selected):is(.menuOpen, :focus-within),
+:global(body[data-ds-theme='aevora-rain']) .projectRow:is(.menuOpen, :focus-within) {
+  background: #ffe5f22b;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .dragPreview {
+  color: #fff;
+  --dsw-alias-label-tertiary: #fff4fa;
+}
+
+@media (forced-colors: active) {
+  :global(body[data-ds-theme='aevora-rain']) .selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+:global(body[data-ds-theme='aevora-whale']) .selected:not(.archived) .slot:empty {
+  background: var(--aevora-sky-wing) center / contain no-repeat;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .selected .rowActions {
+  --dsw-alias-interactive-bg-hover: #03459f;
 }

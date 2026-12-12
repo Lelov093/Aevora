@@ -298,3 +298,37 @@
 .overlayLayer > * {
   pointer-events: auto;
 }
+
+:global(body[data-ds-theme='aevora-rain']) .frame {
+  background:
+    radial-gradient(ellipse 40% 92px at 36% -15px, #bb79868c, transparent),
+    linear-gradient(115deg, #35283f, #584261 55%, #49374f 89%);
+}
+
+:global(body[data-ds-theme='aevora-rain']) .frame::before {
+  background:
+    radial-gradient(ellipse 1px 3px at 21% 65%, #ffd3df99, transparent),
+    radial-gradient(ellipse 2px 4px at 43% 24%, #ffd9ca66, transparent),
+    radial-gradient(ellipse 2px 6px at 66% 79%, #ffd8b360, transparent),
+    radial-gradient(ellipse 1px 2px at 79% 23%, #fff7, transparent);
+  background-size: 173px 33px, 207px 41px, 61px 23px, 39px 18px;
+  mask-image: linear-gradient(105deg, transparent 7%, #000 27%, #0004 39%, #000a 46%, transparent 71%);
+}
+
+:global(body[data-ds-theme='aevora-rain']) .sidebarCol {
+  background: transparent;
+  border-color: transparent;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .frame {
+  background:
+    var(--aevora-sky-route) 65% -4px / 68% 54px no-repeat,
+    var(--aevora-sky-clouds) center -26px / 100% 90px no-repeat,
+    linear-gradient(100deg, #a9e4ff, #64b9ff 52%, #aae7ff 84%, #ffe3db);
+}
+
+:global(body[data-ds-theme='aevora-whale']) .frame::before,
+:global(body[data-ds-theme='aevora-whale']) .sidebarCol {
+  background: transparent;
+  border-color: transparent;
+}

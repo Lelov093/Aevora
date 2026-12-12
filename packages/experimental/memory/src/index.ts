@@ -30,7 +30,7 @@ export {
 export { MemoryService, createDomainMemoryStore } from './host.ts'
 
 export { personalMaterialFilter, type PersonalMaterial, type PersonalSource } from './personal-evidence.ts'
-export { CONVERSATION_PREFERENCE_POLICY, matchesConversationScene } from './conversation-preference.ts'
+export { CONVERSATION_PREFERENCE_POLICY, conversationPreferences, matchesConversationScene } from './conversation-preference.ts'
 
 /** Confirmed task facts whose applicability names a task for on-demand owner recall. */
 export const TASK_CONTINUATION_POLICY = 'aevora-task-continuation-v1'

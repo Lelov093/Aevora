@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 228">
+  <defs>
+    <linearGradient id="rock" x2=".9" y2=".35">
+      <stop stop-color="#3a75ac"/><stop offset=".55" stop-color="#819cd2"/><stop offset=".9" stop-color="#e9cbcd"/><stop offset="1" stop-color="#ffedb8"/>
+    </linearGradient>
+    <linearGradient id="wall">
+      <stop stop-color="#7796c3"/><stop offset=".4" stop-color="#e5edff"/><stop offset=".72" stop-color="#fff"/><stop offset="1" stop-color="#ffe0b3"/>
+    </linearGradient>
+    <linearGradient id="stream" x2="0" y2="1">
+      <stop stop-color="white"/><stop offset=".4" stop-color="#bcfaff"/><stop offset="1" stop-color="#bbedff" stop-opacity="0"/>
+    </linearGradient>
+    <g id="port">
+      <path fill="url(#rock)" d="M2 97L20 114L30 136L47 128L58 144L73 137L93 170L101 158L112 156L136 122L151 129L167 104L177 84Z"/>
+      <path fill="#5176af" d="M14 102L30 129L25 106L64 112L92 166L80 127L91 137L99 107L118 112L148 97Z"/>
+      <path fill="#fff0cf" d="M31 129L43 106L49 118L52 95L127 93L112 141L126 129L101 158L132 98L150 98L145 116L162 95L155 116L177 84Z"/>
+      <path fill="#277d89" stroke="#ffefc4" stroke-width="2" d="M2 97Q24 78 42 80Q37 71 63 77L104 67Q140 58 177 84L163 93L120 97L89 107L60 104L40 108Z"/>
+      <path fill="#98d470" d="M11 96Q53 88 59 82Q90 81 144 74L176 85L120 95L107 105L104 98L70 103L48 98Z"/>
+      <path fill="#fff3a5" d="M34 96Q62 89 107 90L105 80L141 75L160 81L135 81L126 89L152 88L159 93L87 98L103 93Z"/>
+      <path fill="url(#stream)" d="M92 89Q50 96 67 111Q70 121 62 196L53 203Q62 137 59 118Q48 94 92 89"/>
+      <path fill="#ffd87f" d="M20 126L24 129L22 136L18 132M156 137L162 128L160 138M80 159L83 165L77 161"/>
+    </g>
+    <g id="house">
+      <path fill="url(#wall)" d="M0 12L10 3L35 10V25H0Z"/>
+      <path fill="#4378ac" d="M-4 15L9 0H31L41 13H20L9 4Z"/>
+      <path fill="#f29a4d" d="M-4 14L9 0H31L12 3L21 13L9 5Z"/>
+      <path fill="#34639f" d="M7 25V15H12V25M20 16H23V21H20M29 16H32V21H29"/>
+    </g>
+  </defs>
+  <g opacity=".83" transform="translate(14 85) scale(.83)">
+    <use href="#port"/><use href="#house" x="85" y="54"/><use href="#house" x="46" y="64"/>
+    <path stroke="#386886" stroke-width="2" d="M84 67V22"/>
+    <path fill="#368dde" stroke="white" d="M85 24C112 38 111 17 130 22L121 30L129 39C106 36 110 50 85 40Z"/>
+  </g>
+  <g transform="translate(211 19) rotate(-4 90 88)">
+    <use href="#port"/><use href="#house" x="50" y="58"/>
+    <path fill="#328783" d="M42 89L49 58L56 89M29 87L35 67L41 87M138 78L145 55L152 78"/>
+    <path fill="url(#wall)" stroke="#547ca9" d="M97 84L104 35H119L125 83Q113 88 97 84"/>
+    <path fill="#e27554" d="M102 46Q111 48 121 44L122 53Q112 58 101 55"/>
+    <path fill="#315784" d="M99 35H124L120 40H103ZM106 84V71Q110 67 113 71V84M108 56H112V62H108"/>
+    <path fill="#ffe688" stroke="#ad7050" d="M103 35V23H120V35ZM111 22V-9"/>
+    <path fill="#fb8059" stroke="#fff3be" d="M96 25L111 12L127 25Z M112 -8C128 7 132 -12 156 -5L146 3L154 10C136 2 127 18 112 6Z"/>
+    <path stroke="white" stroke-width="2" d="M113 -3Q125 5 137 0M108 31L116 28"/>
+    <use href="#house" transform="translate(128 66) scale(.56)"/>
+  </g>
+  <path d="M36 54Q48 51 56 60Q63 49 75 51M137 96Q145 95 150 99Q156 92 163 93M195 50Q201 49 206 54Q209 50 217 47" fill="none" stroke="white" stroke-width="3"/>
+</svg>

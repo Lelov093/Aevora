@@ -3,10 +3,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ConversationNodeDefinitionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import { COMPANION_MESSAGE_RECORD, companionMessageSchema, discoveryQuote, type CompanionMessage } from '../companion-message.ts'
-import { Button } from './QqControls.tsx'
+import type { DiscoveryTarget } from './discovery-navigation.ts'
+import css from './ReadingInbox.module.css'
+import { Button } from './AevoraControls.tsx'
 import type { AevoraControlKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-chat/client' {
@@ -16,7 +18,8 @@ declare module '@deepseek-ai/dsh-client-ui-chat/client' {
   }
 }
 
-const companionMessageEvent = z.object({
+/** Only an ignorable, saved companion message can be located or displayed in Chat. */
+export const companionMessageEvent = z.object({
   type: z.literal(COMPANION_MESSAGE_RECORD),
   ignorable: z.literal(true),
   data: companionMessageSchema,
@@ -47,27 +50,60 @@ const companionMessageNode: ConversationNodeDefinitionInput<CompanionMessage> = 
  * @param focus - One pending desktop navigation to a saved discovery.
  * @param t - Labels for actions on a reading discovery.
  */
-export function installCompanionMessageRow(ctx: Context, focus: SnapshotStore<CompanionMessage | undefined>,
+export function installCompanionMessageRow(ctx: Context, focus: SnapshotStore<DiscoveryTarget | undefined>,
   t: (key: AevoraControlKey) => string): void {
   function CompanionMessageRow({ node }: { readonly node: ChatNode<'aevora-companion-message'> }) {
     const message = node.data
     const article = useRef<HTMLElement>(null)
     const target = useSyncExternalStore(focus.subscribe, focus.getSnapshot)
+    const [failed, setFailed] = useState(false)
     useEffect(() => {
-      if (target?.id !== message.id || target.sessionId !== message.sessionId || !article.current) return
-      article.current.scrollIntoView({ block: 'nearest' })
-      article.current.focus({ preventScroll: true })
-      if (focus.getSnapshot() === target) focus.set(undefined)
-    }, [message.id, message.sessionId, target])
+      const element = article.current
+      if (!element || target?.id !== message.id || target.sessionId !== message.sessionId
+        || (target.seq !== undefined && target.seq !== node.anchorSeq)) return
+      const active = () => focus.getSnapshot() === target && document.visibilityState === 'visible' && document.hasFocus()
+        && ctx.layout.panelInfo.getSnapshot().activePanelId === null
+        && ctx.uiSession.adapter.current.getSnapshot().key === message.sessionId
+      const reveal = () => {
+        if (!active()) return
+        element.scrollIntoView({ block: 'center', behavior: 'instant' })
+        element.focus({ preventScroll: true })
+      }
+      const observer = new IntersectionObserver(entries => {
+        const visible = entries.at(-1)
+        if (!visible?.isIntersecting || !active() || document.activeElement !== element) return
+        const { left, top, width, height } = visible.intersectionRect
+        if (!width || !height || !element.contains(document.elementFromPoint(left + width / 2, top + height / 2))) return
+        focus.set(undefined)
+        observer.disconnect()
+        if (target.opened) void target.opened().then(ok => setFailed(!ok), () => setFailed(true))
+      })
+      const locate = () => {
+        reveal()
+        observer.unobserve(element)
+        observer.observe(element)
+      }
+      const frame = requestAnimationFrame(locate)
+      window.addEventListener('focus', locate)
+      document.addEventListener('visibilitychange', locate)
+      return () => {
+        cancelAnimationFrame(frame)
+        window.removeEventListener('focus', locate)
+        document.removeEventListener('visibilitychange', locate)
+        observer.disconnect()
+      }
+    }, [message.id, message.sessionId, node.anchorSeq, target])
 
     function quote(): void {
       const binding = ctx.get('sessions')?.binding(message.sessionId)
       const input = binding && ctx.get('conversation')?.input.for(binding.ctx)
       if (input?.insertQuote(discoveryQuote(message))) input.focus()
     }
-    return <article ref={article} tabIndex={-1} aria-label={message.speaker}>
+    return <article ref={article} tabIndex={-1} className={message.reading ? css.destination : undefined}
+      data-discovery={message.reading ? '' : undefined} aria-label={message.speaker}>
       <header>{message.speaker}</header>
       <p>{message.text}</p>
+      {failed && <p role="alert">{t('inboxSaveError')}</p>}
       {message.reading && <Button onClick={quote}>{t('readingShareQuote')}</Button>}
     </article>
   }

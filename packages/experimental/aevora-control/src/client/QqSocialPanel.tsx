@@ -2,9 +2,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { Button, Input, Choice as SettingsChoice, sessionChoices } from './QqControls.tsx'
 import conversation from './QqConversation.module.css'
-import type { QqRule, QqRuleChange, QqSessionChoice, QqSocialState, QqReviewQuery, QqReviewSource, QqReviewTarget, QqReviewPage, QqReviewAnswer } from '../qq-social-types.ts'
+import type { QqConnectionProblem, QqInboxProblem, QqRule, QqRuleChange, QqSessionChoice, QqSocialState, QqReviewQuery, QqReviewSource, QqReviewTarget, QqReviewPage, QqReviewAnswer } from '../qq-social-types.ts'
 import type { AevoraControlKey } from './locales.ts'
 import { QqRecordReader } from './QqRecordReader.tsx'
 import { QqOwnerImageShare } from './QqOwnerImageShare.tsx'
@@ -34,6 +35,14 @@ function topicMode(rule: RuleSettings): TopicMode {
 const scopes = ['addressed', 'keywords', 'all'] as const
 const scopeLabel = { addressed: 'qqAddressed', keywords: 'qqKeywords', all: 'qqAnyTopic' } as const
 const statusKey = { off: 'qqOff', ready: 'qqReady', connecting: 'qqConnecting', failed: 'qqFailed' } as const
+const inboxMessages = {
+  missing: 'qqInboxMissing', unavailable: 'qqInboxUnavailable', partial: 'qqInboxPartial', mismatch: 'qqInboxMismatch',
+  changed: 'qqInboxChanged', revoked: 'qqInboxRevoked', unconfirmed: 'qqInboxUnconfirmed',
+} as const satisfies Record<QqInboxProblem, AevoraControlKey>
+const connectionMessages = {
+  occupied: 'qqOccupiedHelp', changed: 'qqConnectionChanged', 'app-id': 'qqAppInvalid', missing: 'qqSecretMissing',
+  credential: 'qqSecretFailed', storage: 'qqAccountFailed', unconfirmed: 'qqConnectionUnknown', cleanup: 'qqCleanupFailed',
+} as const satisfies Record<QqConnectionProblem, AevoraControlKey>
 const outcomes: Readonly<Record<string, AevoraControlKey>> = { quiet: 'qqQuiet', cooldown: 'qqCooldown', considering: 'qqWorking',
   sent: 'qqSent', wait: 'qqWait', skip: 'qqQuiet', unknown: 'qqUncertain', failed: 'qqOutcomeFailed', cancelled: 'qqCancelled',
   'target-unavailable': 'qqTargetUnavailable' }
@@ -94,7 +103,8 @@ export function QqSocialPanel({ api, t, openSession, onReview }: {
 }) {
   const [open, setOpen] = useState(true), [state, setState] = useState<QqSocialState>()
   const [app, setApp] = useState(''), [secret, setSecret] = useState(''), [draft, setDraft] = useState<Draft>()
-  const [busy, setBusy] = useState(false), [error, setError] = useState<'qqLoadError' | 'qqError'>()
+  const [busy, setBusy] = useState(false), [error, setError] = useState<AevoraControlKey>()
+  const refreshRequired = error === 'qqConnectionUnknown' || error === 'qqConnectionChanged' || error === 'qqOccupiedHelp' || error === 'qqLoadError'
   const version = useRef(0)
   const [reader, setReader] = useState<QqReviewTarget>()
   const [receipt, setReceipt] = useState<string>()
@@ -102,7 +112,7 @@ export function QqSocialPanel({ api, t, openSession, onReview }: {
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const apply = (next: QqSocialState) => {
     if (!state) setApp(next.appId)
-    if (state && (state.partner !== next.partner || (state.appId !== next.appId && state.active))) {
+    if (state && (state.partner !== next.partner || state.revision !== next.revision || state.appId !== next.appId)) {
       setDraft(undefined); setSecret(''); setApp(next.appId)
     }
     setState(next)
@@ -119,14 +129,16 @@ export function QqSocialPanel({ api, t, openSession, onReview }: {
       () => { if (live && seq === version.current) setError('qqLoadError') })
     return () => { live = false; version.current++ }
   }, [api, open])
-  const run = async (action: () => Promise<QqSocialState>, done?: () => void, failure: 'qqError' | 'qqLoadError' = 'qqError') => {
+  const run = async (action: () => Promise<QqSocialState>, done?: () => void, failure: 'qqError' | 'qqLoadError' | 'qqConnectionUnknown' = 'qqError') => {
     const seq = ++version.current
     setBusy(true); setError(undefined)
     try {
       const next = await action()
       if (seq === version.current) { apply(next); done?.() }
-    } catch { if (seq === version.current) setError(failure) }
-    finally { if (seq === version.current) setBusy(false) }
+    } catch (cause) {
+      const problem = remoteErrorOf(cause)
+      if (seq === version.current) setError(problem?.code === 'aevora/qq-connection' ? connectionMessages[problem.details.reason] : failure)
+    } finally { if (seq === version.current) setBusy(false) }
   }
   useEffect(() => {
     if (!open || busy || (state?.status !== 'connecting' && !(state?.pairing && !state.pairing.peer))) return
@@ -201,21 +213,25 @@ export function QqSocialPanel({ api, t, openSession, onReview }: {
     <Button type="button" onClick={() => setDraft(undefined)}>{t('qqCancel')}</Button></div>
   </form> : null
   return <article className={css.card + ' ' + css.readingCard}>
-    <div className={css.cardTitle}><h3>{t('qqTitle')}</h3>{state && <span>{t(statusKey[state.status])}</span>}</div>
+    <div className={css.cardTitle}><h3>{t('qqTitle')}</h3>{state && <span>{t(state.occupied ? 'qqOccupied' : statusKey[state.status])}</span>}</div>
     <div className={css.readingActions}><Button disabled={busy} onClick={() => {
       if (open) { setSecret(''); setDraft(undefined); setState(undefined) }
       setError(undefined); setOpen(!open)
     }}>{t(open ? 'qqClose' : 'qqOpen')}</Button>
     {open && <Button disabled={busy} onClick={() => void run(() => api.read(), undefined, 'qqLoadError')}>{t('qqRefresh')}</Button>}</div>
     {open && state && <>
-      {!state.active || state.status === 'failed' ? <form className={css.readingForm} onSubmit={event => {
+      {state.unverifiedLegacy !== undefined && <p role="status">{t('qqInboxLegacy')} · {state.unverifiedLegacy}</p>}
+      {state.occupied ? <p role="status">{t('qqOccupiedHelp')}</p> : !state.active || state.status === 'failed' ? <form className={css.readingForm} noValidate onSubmit={event => {
         event.preventDefault()
-        void run(() => api.connect(state.partner, state.revision, app.trim(), true, secret), () => { setSecret(''); setDraft(undefined) })
+        if (busy || refreshRequired) return
+        if (!/^\d{1,32}$/u.test(app.trim())) { setError('qqAppInvalid'); return }
+        setSecret('')
+        void run(() => api.connect(state.partner, state.revision, app.trim(), true, secret), () => setDraft(undefined), 'qqConnectionUnknown')
       }}>
         <p>{t('qqSetup')}</p><div className={css.readingFields}>
-        <label>{t('qqApp')}<Input required value={app} pattern="[0-9]{1,32}" onChange={e => setApp(e.currentTarget.value)} /></label>
-        <label>{t('qqSecret')}<Input type="password" autoComplete="new-password" value={secret} onChange={e => setSecret(e.currentTarget.value)} /></label></div>
-        <div><Button type="submit" disabled={busy}>{t('qqConnect')}</Button></div>
+        <label>{t('qqApp')}<Input required value={app} disabled={busy || refreshRequired} onChange={e => setApp(e.currentTarget.value)} /></label>
+        <label>{t('qqSecret')}<Input type="password" autoComplete="new-password" disabled={busy || refreshRequired} value={secret} onChange={e => setSecret(e.currentTarget.value)} /></label></div>
+        <div><Button type="submit" disabled={busy || refreshRequired}>{t('qqConnect')}</Button></div>
       </form> : null}
       {state.active && <>
         <p>{state.name} · {t('qqModel')} {state.selectedModel || t('qqNoModel')}</p>
@@ -229,7 +245,12 @@ export function QqSocialPanel({ api, t, openSession, onReview }: {
           <p>{t(rule.active ? 'qqActive' : 'qqPaused')} · {rule.minutes === 0 ? t('qqNoInterval') : rule.minutes + ' ' + t('qqMinutes')}
             {rule.kind === 'group' && ' · ' + t(scopeLabel[topicMode(rule)])}
             {rule.kind === 'group' && topicMode(rule) === 'keywords' && ' · ' + rule.topic}</p>
-          {rule.last && outcomes[rule.last] && <p>{t(outcomes[rule.last]!)}</p>}
+          {rule.receivedCount !== undefined && <p>{t('qqReceivedCount')} · {rule.receivedCount}</p>}
+          {rule.inboxIssues?.map(issue => <div className={css.qqReceipt} key={issue.messageId} role="status">
+            <strong>{t('qqReceiveIssue')}</strong><code>{issue.messageId}</code>
+            <p>{t(inboxMessages[issue.reason])}</p>
+          </div>)}
+          {rule.last && outcomes[rule.last] && <p>{t('qqReplyState')} · {t(outcomes[rule.last]!)}</p>}
           {rule.receipt && <div className={css.qqReceipt}><Button aria-expanded={receipt === rule.kind + rule.peer}
             onClick={() => setReceipt(receipt === rule.kind + rule.peer ? undefined : rule.kind + rule.peer)}>{t('qqReceipt')}</Button>
             {receipt === rule.kind + rule.peer && <code>{rule.receipt}</code>}</div>}
@@ -257,8 +278,8 @@ export function QqSocialPanel({ api, t, openSession, onReview }: {
         {draft ? (!draft.revision && editor) : <div><Button disabled={busy} onClick={() => setDraft({
           kind: 'private', peer: '', topic: '', scope: 'addressed', label: '', minutes: 0, customInterval: false, revision: 0, active: true,
         })}>{t('qqAdd')}</Button></div>}
-        <div><Button disabled={busy} onClick={() => void run(() => api.connect(state.partner, state.revision, state.appId, false),
-          () => setDraft(undefined))}>{t('qqDisconnect')}</Button></div>
+        <div><Button disabled={busy || refreshRequired} onClick={() => void run(() => api.connect(state.partner, state.revision, state.appId, false),
+          () => setDraft(undefined), 'qqConnectionUnknown')}>{t('qqDisconnect')}</Button></div>
       </>}
     </>}
     {open && error && <p role="alert">{t(error)}</p>}

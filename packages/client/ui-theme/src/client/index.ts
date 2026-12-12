@@ -1,6 +1,6 @@
 /**
  * Browser theme registry over the `--dsw-*` token stylesheets. The service
- * owns the live theme preference (light/dark/system/Azure Bloom/Aevora), resolves `system` through
+ * owns the live theme preference, resolves `system` through
  * `prefers-color-scheme`, and publishes immutable snapshots; it never touches
  * the DOM — ui-layout's presenter consumes the resolved snapshot. The Host
  * settings scope loads and stores the preference in the user-settings
@@ -23,17 +23,16 @@ import type { AppearanceRowInjected } from './AppearanceRow.tsx'
 import { AppearanceRow } from './AppearanceRow.tsx'
 import type { FontSettingsInjected } from './FontSettingsGroup.tsx'
 import { FontSettingsGroup } from './FontSettingsGroup.tsx'
-import { createAppearanceRowStore, createFontRowStore } from './settings-store.ts'
+import { createAppearanceRowStore, createFontRowStore, type AppearanceRowState } from './settings-store.ts'
 import { ICON_SYMBOLS, type IconSymbolId } from '@deepseek-ai/dsh-client-ui-primitives'
 import { installIconSprite, type IconReplacements } from './icon-sprite.ts'
 import { installThemeStyles } from './styles.ts'
-import { AZURE_BLOOM_TOKENS } from '../azure-bloom.ts'
-import { AEVORA_TOKENS } from '../aevora.ts'
+import { BUILTIN_PALETTES } from '../builtin-themes.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type ThemeKey } from './locales.ts'
 import {
   DEFAULT_FONT_SIZES, DEFAULT_PREFERENCE, FONT_FAMILY_FIELDS, FONT_ROLES, FONT_SIZE_SPECS,
   fontFamilyVariable, isFontSize, isThemePreference, normalizeFontFamily, sectionFontSizes,
-  THEME_PREFERENCE_FIELD, THEME_SETTINGS_NAMESPACE,
+  THEME_PREFERENCE_FIELD, THEME_PREFERENCES, THEME_SETTINGS_NAMESPACE,
   type FontFamilies, type FontRole, type FontSizes, type ThemePreference, type ThemeSettings,
 } from '../theme-settings.ts'
 
@@ -100,7 +99,9 @@ export interface ThemeDefinition {
 
 /** Immutable theme state published on every change. */
 export interface ThemeSnapshot {
-  /** The persisted preference (may be `system`). */
+  /** Latest appearance save failure, cleared on retry or when the requested choice is confirmed. */
+  preferenceIssue?: AppearanceRowState['issue']
+  /** Selected preference, including the local preview while a write is pending. */
   preference: ThemePreference
   /** Integer px font sizes by role, each within its `FONT_SIZE_SPECS` range (`text` is the conversation content size). */
   fontSizes: FontSizes
@@ -147,12 +148,10 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-const BUILTIN_THEMES: readonly ThemeDefinition[] = Object.freeze([
-  Object.freeze({ id: 'light', colorScheme: 'light' as const, tokens: Object.freeze({}) }),
-  Object.freeze({ id: 'dark', colorScheme: 'dark' as const, tokens: Object.freeze({}) }),
-  Object.freeze({ id: 'azure-bloom', colorScheme: 'light' as const, tokens: AZURE_BLOOM_TOKENS }),
-  Object.freeze({ id: 'aevora', colorScheme: 'light' as const, tokens: AEVORA_TOKENS }),
-])
+const BUILTIN_THEMES: readonly ThemeDefinition[] = THEME_PREFERENCES.filter(id => id !== 'system').map(id => {
+  const { colorScheme, tokens } = BUILTIN_PALETTES[id]
+  return Object.freeze({ id, colorScheme, tokens })
+})
 
 const BUILTIN_INSPECT_TOKENS: readonly ThemeTokenInspection[] = Object.freeze([
   { name: '--dsw-alias-bg-base', description: 'Application base background.', valueType: 'CSS color', requiresLightAndDark: true, cssVariable: '--dsw-alias-bg-base' },
@@ -172,8 +171,8 @@ const BUILTIN_INSPECT_TOKENS: readonly ThemeTokenInspection[] = Object.freeze([
 ])
 
 /**
- * Theme registry and preference owner. `light`, `dark`, `azure-bloom` (Azure Bloom), and
- * `aevora` are built in (the base stylesheets carry both palettes); third-party themes register alias-layer
+ * Theme registry and preference owner. Built-in palettes share the Host registry.
+ * Third-party themes register alias-layer
  * overrides. Reads go through {@link getTheme}; preference writes only
  * through {@link setTheme}; continuous sync only through the `theme/change`
  * event. {@link overrideTokens} stacks partial token layers over the active
@@ -192,6 +191,8 @@ export class ThemeRuntime {
   private revision = 0
   /** Own settings writes not yet settled; adoption waits for zero so a Host echo of an earlier write cannot revert a later local change. */
   private pendingWrites = 0
+  private requestedPreference: ThemePreference | undefined
+  private preferenceIssue: AppearanceRowState['issue']
   private snapshot: ThemeSnapshot
   private readonly media: MediaQueryList | undefined
   /** Override layers by source; seq (monotonic) is the stacking order. */
@@ -206,7 +207,8 @@ export class ThemeRuntime {
   constructor(ctx: ClientContext, host: ConfigForm<ThemeSettings>) {
     this.ctx = ctx
     this.host = host
-    const bootPreference = typeof document === 'undefined' ? undefined : document.body.dataset.dsTheme
+    const bootPreference = typeof document === 'undefined' ? undefined
+      : document.documentElement.dataset.dsThemeSource === 'system' ? 'system' : document.body.dataset.dsTheme
     this.preference = isThemePreference(bootPreference) ? bootPreference : DEFAULT_PREFERENCE
     // Non-browser runs (node e2e booting the client tree) have no matchMedia.
     this.media = typeof matchMedia === 'undefined' ? undefined : matchMedia('(prefers-color-scheme: dark)')
@@ -264,9 +266,11 @@ export class ThemeRuntime {
     if (id !== 'system' && !this.themes.some(t => t.id === id)) {
       throw new Error(`theme "${id}" is not registered`)
     }
-    if (this.preference === id) return
+    if (this.preference === id && this.preferenceIssue === undefined) return
     this.preference = id as ThemePreference
-    if (isThemePreference(id)) this.write(() => this.host.set(THEME_PREFERENCE_FIELD, id))
+    this.preferenceIssue = undefined
+    this.requestedPreference = isThemePreference(id) ? id : undefined
+    if (this.requestedPreference !== undefined) this.write(() => this.host.set(THEME_PREFERENCE_FIELD, id))
     this.publish()
   }
 
@@ -325,20 +329,38 @@ export class ThemeRuntime {
   /** Queue one settings write, then adopt the durable section once no own write remains. */
   private write(operation: () => Promise<boolean>): void {
     this.pendingWrites += 1
-    void operation().finally(() => {
-      this.pendingWrites -= 1
-      this.adopt()
-    })
+    void operation().then(accepted => this.settle(accepted), () => this.settle(false))
+  }
+
+  /** The form serializes writes and recovers the newest failure before settling. */
+  private settle(accepted: boolean): void {
+    this.pendingWrites -= 1
+    if (this.pendingWrites > 0) return
+    if (this.requestedPreference !== undefined && !accepted) {
+      const mirror = this.ctx.get('configForms')?.describe().getSnapshot()
+      const host = this.host.getSnapshot()
+      this.preferenceIssue = host.status === 'ready' && mirror?.error === null ? 'failed' : 'unconfirmed'
+    }
+    this.adopt()
+    if (this.preferenceIssue === undefined) this.requestedPreference = undefined
   }
 
   /** Adopt the scope's accepted durable preference without writing it back. */
   private adopt(): void {
     if (this.pendingWrites > 0) return
     const section = this.host.getSnapshot().value
-    if (section === undefined) return
+    if (section === undefined) {
+      if (this.snapshot.preferenceIssue !== this.preferenceIssue) this.publish()
+      return
+    }
+    if (this.requestedPreference !== undefined && section.preference === this.requestedPreference
+      && (this.preferenceIssue !== 'unconfirmed' || this.ctx.get('configForms')?.describe().getSnapshot().error === null)) {
+      this.preferenceIssue = undefined
+      this.requestedPreference = undefined
+    }
     const fontFamilies = durableFontFamilies(section)
     const fontSizes = sectionFontSizes(section)
-    if (this.preference === section.preference
+    if (this.preference === section.preference && this.snapshot.preferenceIssue === this.preferenceIssue
       && FONT_ROLES.every(role => this.fontSizes[role] === fontSizes[role] && this.fontFamilies[role] === fontFamilies[role])) return
     this.preference = section.preference
     this.fontSizes = fontSizes
@@ -412,6 +434,7 @@ export class ThemeRuntime {
     if (active === undefined) throw new Error(`theme registry lost "${resolvedId}"`)
     return Object.freeze({
       preference: this.preference,
+      ...(this.preferenceIssue === undefined ? {} : { preferenceIssue: this.preferenceIssue }),
       fontSizes: this.fontSizes,
       fontFamilies: this.fontFamilies,
       active: this.composeActive(active),
@@ -611,7 +634,7 @@ export function apply(ctx: ClientContext): void {
   const fontStore = createFontRowStore()
   let fontBound: BoundActions<typeof fontStore> | undefined
   const sync = (snapshot: ThemeSnapshot): void => {
-    bound?.sync(snapshot.preference, snapshot.revision)
+    bound?.sync(snapshot.preference, snapshot.revision, snapshot.preferenceIssue)
     fontBound?.sync(snapshot.fontSizes, snapshot.fontFamilies, snapshot.revision)
   }
   ctx.on('theme/change', sync)

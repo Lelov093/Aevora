@@ -5,6 +5,7 @@ import type { ConsciousOceanKey } from './locales.ts'
 
 export const purposeKeys: Readonly<Record<string, ConsciousOceanKey>> = {
   main: 'callMain', diary: 'callDiary', 'work-method': 'callWorkMethod',
+  mission: 'callMission',
   compaction: 'callCompaction', 'qq-decision': 'callQq', 'session-title': 'callTitle', 'voice-interruption': 'callVoice', translation: 'callTranslation'
 }
 

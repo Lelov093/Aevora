@@ -3,6 +3,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-experimental-conscious-ocean/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
@@ -12,11 +13,18 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { AevoraPluginsTab } from './AevoraPluginsTab.tsx'
+import type { CompanionActivityApi } from './CompanionActivityPanel.tsx'
+import type { GrowthApi } from './GrowthPanel.tsx'
+import { createUsageApi } from './usage-api.ts'
+import type { MissionApi } from './MissionDirectory.tsx'
+import { installMissionCard } from './MissionCard.tsx'
+import type { PetControls } from './pet-modes.ts'
 import type { AevoraPanelApis } from './CompanionPages.tsx'
 import { desktopObservationApi } from './ExternalObservationPanel.tsx'
 import { KeyFrameDialog } from './KeyFrameDialog.tsx'
 import type { EdgeReviewPanelApi } from './EdgeReviewPanel.tsx'
 import { TextCompanionDialog, type TextCompanionView } from './TextCompanionDialog.tsx'
+import { discoveryNavigation, type DiscoveryTarget } from './discovery-navigation.ts'
 import { installCompanionMessageRow } from './companion-message.tsx'
 import { installCompanionDiaryRow } from './CompanionDiary.tsx'
 import aevoraRemote from '@deepseek-ai/dsh-experimental-aevora-control/remote'
@@ -45,6 +53,7 @@ export const inject = ['slots', 'locale', 'remote', 'remote.pluginManager', 'rem
 
 function installDesktopPet(scope: ClientContext, bridge: DesktopPetBridge, completionText: () => string,
   revealCompanion: (message: CompanionMessage | undefined) => void,
+  attachControls: (controls: PetControls) => () => void,
   observations?: PetObservationDialog, edgeReview?: EdgeReviewPanelApi): void {
   const form = scope.configForms.get<DesktopPetSettings>('aevora-control')
   scope.effect(() => {
@@ -73,6 +82,7 @@ function installDesktopPet(scope: ClientContext, bridge: DesktopPetBridge, compl
       if (mounted !== undefined || releasing !== undefined) return
       const companion = scope.plugin((petScope: ClientContext) => {
         const pet = new DesktopPetSessions(petScope, bridge, completionText, observations, revealCompanion)
+        petScope.effect(() => attachControls(pet.controls), 'aevora-control: pet device controls')
         petScope.provide('aevoraPetObservationVoice', {
           announceObservation: (announcement, signal) => pet.announceObservation(announcement, signal),
           reviewNote: (sessionId, id) => pet.reviewNote(sessionId, id),
@@ -93,7 +103,7 @@ function installDesktopPet(scope: ClientContext, bridge: DesktopPetBridge, compl
           return () => { off(); speech?.abort() }
         }, 'aevora-control: Edge review speaker')
         petScope.effect(() => {
-          const update = (): void => { pet.setSpringCel(document.body.dataset.dsTheme === 'aevora') }
+          const update = (): void => { pet.setTheme(document.body.dataset.dsTheme) }
           const observer = new MutationObserver(update)
           observer.observe(document.body, { attributeFilter: ['data-ds-theme'] })
           update()
@@ -120,8 +130,13 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'aevora-control: dictionaries')
   const observationEnabled = createSnapshotStore(false)
   const t = ctx.locale.bind(NS)
-  const discoveryFocus = createSnapshotStore<CompanionMessage | undefined>(undefined)
-  ctx.inject(['uiConversation'], scope => installCompanionMessageRow(scope, discoveryFocus, t))
+  const discoveryFocus = createSnapshotStore<DiscoveryTarget | undefined>(undefined)
+  let discovery: ReturnType<typeof discoveryNavigation> | undefined
+  const revealCompanion = (message: CompanionMessage | undefined) => {
+    if (discovery) discovery.pet(message)
+    else discoveryFocus.set(message && { id: message.id, sessionId: message.sessionId })
+  }
+  ctx.inject(['uiConversation', 'layout', 'uiSession'], scope => installCompanionMessageRow(scope, discoveryFocus, t))
   ctx.inject(['uiConversation'], scope => installQqOwnerRows(scope, t, async (session, message, index, playback, signal) => {
     const result = await scope.remote.aevoraControl.readOwnerQqFile(session, message, index, playback, signal)
     if (!result.ok) throw Error(result.error.message)
@@ -131,7 +146,92 @@ export function apply(ctx: ClientContext): void {
     const release = await scope.remote.$mount(aevoraRemote)
     scope.effect(() => release, 'aevora-control: companion Remote')
   })
+  ctx.inject(['remote.aevoraControl'], scope => {
+    scope.provide('aevoraRecallPreview', async (current, source, revision, signal) => {
+      const result = await scope.remote.aevoraControl.previewRecallImpact(current, source, revision, signal)
+      if (!result.ok) throw result.error
+      return result.value
+    })
+  })
   const panelApis = createSnapshotStore<AevoraPanelApis>({})
+  ctx.inject(['remote.aevoraControl', 'uiWorkspace', 'uiConversation'], scope => {
+    const remote = scope.remote.aevoraControl
+    const missions: MissionApi = {
+      async list() {
+        const response = await remote.missionDirectory()
+        if (!response.ok) throw response.error
+        return response.value
+      },
+      async read(id) {
+        const response = await remote.readMission(id)
+        if (!response.ok) throw response.error
+        return response.value
+      },
+      async change(change) {
+        const response = await remote.changeMission(change)
+        if (!response.ok) throw response.error
+        return response.value
+      },
+      async usage(id, signal) {
+        const response = await remote.readUsage(id, signal)
+        if (!response.ok) throw response.error
+        return response.value
+      },
+      open: id => scope.uiWorkspace.openSession(id),
+    }
+    installMissionCard(scope, missions, t)
+    scope.effect(() => {
+      panelApis.update(panels => { panels.missions = missions })
+      return () => panelApis.update(panels => { delete panels.missions })
+    }, 'aevora-control: workspace goals')
+  })
+  ctx.inject(['remote.aevoraControl', 'sessions'], scope => {
+    const usage = createUsageApi(scope)
+    scope.effect(() => {
+      panelApis.update(panels => { panels.usage = usage })
+      return () => panelApis.update(panels => { delete panels.usage })
+    }, 'aevora-control: usage report')
+  })
+  ctx.inject(['remote.aevoraControl', 'sessions', 'uiWorkspace'], scope => {
+    const growth: GrowthApi = {
+      read: async () => {
+        const result = await scope.remote.aevoraControl.readGrowth()
+        if (!result.ok) throw result.error
+        return result.value
+      },
+      change: async (change, signal) => {
+        const result = await scope.remote.aevoraControl.changeGrowth(change, signal)
+        if (!result.ok) throw result.error
+        return result.value
+      },
+      title: id => scope.sessions.list.getSnapshot().byId[id]?.displayTitle,
+      open: id => scope.uiWorkspace.openSession(id),
+    }
+    scope.effect(() => {
+      panelApis.update(panels => { panels.growth = growth })
+      return () => panelApis.update(panels => { delete panels.growth })
+    }, 'aevora-control: growth records')
+  })
+  ctx.inject(['remote.aevoraControl', 'uiSession', 'uiWorkspace', 'layout'], scope => {
+    const status = scope.uiSession.sessionStatus
+    const activity: CompanionActivityApi = {
+      follow: signal => scope.remote.aevoraControl.followActivity(signal),
+      subscribe: status.subscribe,
+      pending: id => status.getSnapshot().get(id)?.pendingInteraction,
+      open: async (id, key, signal) => {
+        const opening = scope.layout.beginNavigation()
+        const result = await scope.remote.aevoraControl.canOpenActivityChat(id)
+        if (!result.ok || !result.value || signal.aborted || opening.aborted
+          || (key !== undefined && activity.pending(id)?.key !== key)) return false
+        scope.uiWorkspace.openSession(id)
+        return true
+      },
+    }
+    scope.effect(() => {
+      panelApis.update(panels => { panels.activity = activity })
+      return () => panelApis.update(panels => { delete panels.activity })
+    }, 'aevora-control: companion activity')
+  })
   ctx.inject(['remote.aevoraQqSocial'], scope => {
     const remote = scope.remote.aevoraQqSocial
     const qqSocial: QqSocialApi = {
@@ -141,14 +241,8 @@ export function apply(ctx: ClientContext): void {
         return res.value
       },
       connect: async (partner, rev, app, enabled, secret) => {
-        if (enabled && secret) {
-          if (!/^\d{1,32}$/u.test(app)) throw Error('QQ_APP_ID')
-          const credentials: ClientContext['remote']['credentials'] | undefined = scope.get('remote.credentials')
-          if (!credentials) throw Error('QQ_CREDENTIALS_UNAVAILABLE')
-          const saved = await credentials.set('AEVORA_QQBOT_SECRET_' + app, secret)
-          if (!saved.ok) throw saved.error
-        }
-        const res = await remote.connection(partner, rev, app, enabled)
+        const res = enabled && secret ? await remote.connection(partner, rev, app, enabled, secret)
+          : await remote.connection(partner, rev, app, enabled)
         if (!res.ok) throw res.error
         return res.value
       },
@@ -221,8 +315,8 @@ export function apply(ctx: ClientContext): void {
   ctx.inject(['remote.aevoraReadingActivities'], scope => {
     const remote = scope.remote.aevoraReadingActivities
     const readingActivity: ReadingActivityApi = {
-      read: async () => {
-        const res = await remote.read()
+      read: async research => {
+        const res = research ? await remote.readResearch() : await remote.read()
         if (!res.ok) throw res.error
         return res.value
       },
@@ -236,6 +330,17 @@ export function apply(ctx: ClientContext): void {
       panelApis.update(panels => { panels.readingActivity = readingActivity })
       return () => panelApis.update(panels => { delete panels.readingActivity })
     }, 'aevora-control: reading settings')
+  })
+  ctx.inject(['remote.aevoraReadingActivities', 'sessions', 'uiWorkspace', 'layout'], scope => {
+    const navigation = discoveryNavigation(scope, discoveryFocus)
+    scope.effect(() => {
+      discovery = navigation
+      panelApis.update(panels => { panels.readingInbox = navigation.api })
+      return () => {
+        discovery = undefined
+        panelApis.update(panels => { delete panels.readingInbox })
+      }
+    }, 'aevora-control: companion inbox')
   })
   ctx.inject(['uiConversation'], scope => installCompanionDiaryRow(scope, t))
   ctx.inject(['uiConversation'], scope => installDouyinShareCorrectionRow(scope, t))
@@ -267,7 +372,10 @@ export function apply(ctx: ClientContext): void {
   }
   if (petBridge !== undefined) {
     ctx.inject(['configForms', 'sessions', 'workspaces', 'uiConversation', 'uiWorkspace'], (scope: ClientContext) => {
-      installDesktopPet(scope, petBridge, () => t('petCompletionSpeech'), message => discoveryFocus.set(message), textCompanion === undefined ? undefined : {
+      installDesktopPet(scope, petBridge, () => t('petCompletionSpeech'), revealCompanion, controls => {
+        panelApis.update(panels => { panels.petControls = controls })
+        return () => panelApis.update(panels => { delete panels.petControls })
+      }, textCompanion === undefined ? undefined : {
         open: (sessionId, viewId) => { companionView.set({ id: viewId, sessionId }) },
         close: (sessionId) => {
           if (companionView.getSnapshot()?.sessionId === sessionId) companionView.set(undefined)

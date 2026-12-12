@@ -16,6 +16,13 @@ export interface ReadonlySnapshotSource<T> {
 
 /** Minimal record store consumed by the shared provider controller. */
 export interface MemoryRecordStore {
+  /** Durable identity reservations. In-memory stores can use the provider's lifetime instead. */
+  readonly retired?: {
+    /** @param id - former record identity. @returns whether the identity has been retired. */
+    get(id: MemoryIdType): true | undefined
+    /** @param id - identity to retire. @param value - marker with no Memory content. */
+    put(id: MemoryIdType, value: true): Promise<void>
+  }
   /** @returns a snapshot iterator over stored records. */
   readonly entries: () => IterableIterator<[MemoryIdType, MemoryItem]>
   /** @param id - record identity. @returns the current record, if present. */
@@ -126,7 +133,7 @@ export interface MemoryProvider extends ReadonlySnapshotSource<readonly MemoryIt
   /**
    * @param id - record identity.
    * @param expectedRevision - optimistic concurrency guard.
-   * @returns whether the record was physically deleted.
+   * @returns whether the record was physically deleted. Its identity remains reserved.
    */
   readonly delete: (id: MemoryIdType, expectedRevision: number) => Promise<boolean>
 }
@@ -152,6 +159,13 @@ export function createMemoryProvider(store: MemoryRecordStore, options: MemoryPr
     return MemoryId(`memory-${uuid}`)
   })
   const listeners = new Set<() => void>()
+  const retired = store.retired ?? new Map<MemoryIdType, true>()
+  const newId = (requested?: MemoryIdType) => {
+    const id = requested ?? createId()
+    if (store.get(id) !== undefined) throw new MemoryError('invalid-input', `Memory '${id}' already exists`)
+    if (retired.get(id)) throw new MemoryError('invalid-input', 'This Memory ID has been retired. Choose a new ID.')
+    return id
+  }
   let snapshot = snapshotOf(store.entries())
   let chain: Promise<void> = Promise.resolve()
 
@@ -222,8 +236,7 @@ export function createMemoryProvider(store: MemoryRecordStore, options: MemoryPr
     createConfirmed: input => enqueue(async () => {
       const parsed = confirmedMemoryInputSchema.safeParse(input)
       if (!parsed.success) throw new MemoryError('invalid-input', parsed.error.message)
-      const id = parsed.data.memoryId ?? createId()
-      if (store.get(id) !== undefined) throw new MemoryError('invalid-input', `Memory '${id}' already exists`)
+      const id = newId(parsed.data.memoryId)
       const time = now()
       const item = memoryItemSchema.parse({
         memoryId: id,
@@ -262,8 +275,7 @@ export function createMemoryProvider(store: MemoryRecordStore, options: MemoryPr
     createCandidate: input => enqueue(async () => {
       const parsed = candidateMemoryInputSchema.safeParse(input)
       if (!parsed.success) throw new MemoryError('invalid-input', parsed.error.message)
-      const id = parsed.data.memoryId ?? createId()
-      if (store.get(id) !== undefined) throw new MemoryError('invalid-input', `Memory '${id}' already exists`)
+      const id = newId(parsed.data.memoryId)
       const time = now()
       const item = memoryItemSchema.parse({
         memoryId: id,
@@ -348,6 +360,9 @@ export function createMemoryProvider(store: MemoryRecordStore, options: MemoryPr
     delete: (id, expectedRevision) => enqueue(async () => {
       const value = checked(id, expectedRevision)
       if (value.recallState !== 'forgotten') throw new MemoryDeletionNotAllowedError('Memory must be forgotten before deletion')
+      // Reserve first so an interrupted delete cannot leave an old source ID available for reuse.
+      if (retired instanceof Map) retired.set(id, true)
+      else await retired.put(id, true)
       const deleted = await store.delete(id)
       if (deleted) publish()
       return deleted

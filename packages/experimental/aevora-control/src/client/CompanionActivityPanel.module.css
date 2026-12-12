@@ -1,0 +1,67 @@
+.activity, .day, .pending, .fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.activity { gap: 20px; font-size: 14px; line-height: 1.65; }
+.activity :is(h2, h3, p, blockquote) { margin: 0; }
+.activity h2 { font-size: 18px; font-weight: 600; }
+.activity h3 { font-size: 14px; font-weight: 600; }
+.row, .filters, .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.row :is(h2, p) { flex: 1 1 200px; }
+.row button, .filters, .fact button { font-size: 13px; }
+.pending {
+  padding: 14px 16px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--aevora-surface-soft, #ecf9f6);
+  border-inline-start: 3px solid var(--aevora-accent, #417469);
+}
+.day { position: relative; gap: 14px; }
+.day::before {
+  content: "";
+  position: absolute;
+  inset: 2.45em auto 0 6px;
+  width: 1px;
+  background: var(--aevora-border-soft, #cbdcd5);
+}
+.day h3 { display: flex; align-items: center; gap: 12px; }
+.day h3::after { content: ""; flex: 1; border-block-start: 1px solid var(--aevora-border-soft, #cbdcd5); }
+.fact {
+  position: relative;
+  gap: 8px;
+  margin-inline-start: 22px;
+  padding: clamp(12px, 3%, 18px);
+  border: 1px solid var(--aevora-border-soft, #cbdcd5);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--aevora-surface-reading, #fffefd);
+}
+.fact::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -21px;
+  top: 19px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  border: 2px solid var(--aevora-focus, #155c91);
+  background: var(--aevora-surface-reading, #fffefd);
+}
+.fact[data-activity-kind="diary"]::before { background: var(--aevora-focus, #155c91); }
+.fact[data-activity-kind="preference"]::before { border-radius: 2px; transform: rotate(45deg); }
+.meta, .fact small { color: var(--aevora-ink-muted, #52646c); font-size: 13px; }
+.meta strong { color: var(--aevora-ink, #202a50); }
+.meta time { font-variant-numeric: tabular-nums; }
+.fact p, .fact blockquote { white-space: pre-wrap; line-height: 1.8; }
+.preview { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.fact > a {
+  justify-self: start;
+  color: var(--aevora-focus, #155c91);
+  text-underline-offset: 3px;
+  font-size: 13px;
+}
+.fact > a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (forced-colors: active) {
+  .filters button[aria-pressed="true"] { text-decoration: underline; border-color: Highlight; }
+}

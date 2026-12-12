@@ -441,7 +441,10 @@
   pointer-events: none;
 }
 
-:global(body[data-ds-theme='aevora']) .input:focus {
+:global(body[data-ds-theme='aevora']) .input:focus,
+
+:global(body[data-ds-theme='aevora-rain']) .input:focus,
+:global(body[data-ds-theme='aevora-whale']) .input:focus {
   outline: none;
   box-shadow: none;
 }
@@ -466,11 +469,13 @@
   display: none;
 }
 
-:global(body[data-ds-theme='aevora']) .trailing {
+:global(body[data-ds-theme='aevora']) .trailing,
+
+:global(body[data-ds-theme='aevora-rain']) .trailing {
   position: relative;
 }
 
-:global(body[data-ds-theme='aevora']) .sendFeedback[data-active] {
+:global(body[data-ds-theme='aevora']) .sendFeedback[data-active='aevora'] {
   position: absolute;
   display: flex;
   flex-direction: column;
@@ -512,7 +517,9 @@
 }
 
 @media (forced-colors: active) {
-  :global(body[data-ds-theme='aevora']) .card:has(.input:focus) {
+  :global(body[data-ds-theme='aevora']) .card:has(.input:focus),
+  :global(body[data-ds-theme='aevora-rain']) .card:has(.input:focus),
+  :global(body[data-ds-theme='aevora-whale']) .card:has(.input:focus) {
     outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
     outline-offset: -2px;
   }
@@ -535,3 +542,310 @@
 .activity { display: flex; align-items: center; flex: none; }
 .activity:empty { display: none; }
 .activityExpanded { flex: 1; min-width: 0; }
+
+/* Keep queued items and alternate composer panels on their own light surfaces. */
+:global(body[data-ds-theme='aevora-rain']) .root:not(.hero) {
+  padding-top: 32px;
+  background:
+    radial-gradient(circle at right top, var(--aevora-surface-reading) 14px, transparent 15px) left top / 14px 14px no-repeat,
+    radial-gradient(circle at left top, var(--aevora-surface-reading) 14px, transparent 15px) right top / 14px 14px no-repeat,
+    linear-gradient(var(--aevora-surface-reading) 0 0) center top / calc(100% - 28px) 14px no-repeat,
+    radial-gradient(ellipse 24px 40px at 27% 8%, #ffad8985, transparent),
+    radial-gradient(ellipse 18px 32px at 62% 9%, #ffa5a890, transparent),
+    radial-gradient(ellipse 12px 37px at 18% 95%, #e8a2a580, transparent),
+    radial-gradient(ellipse 35px 75px at 97% 41%, #ff8c8f6b, transparent),
+    radial-gradient(ellipse 30px 42px at 84% 11%, #ffccab 8%, #f2918f7a 46%, transparent),
+    radial-gradient(ellipse 22px 36px at 57% 10%, #ffddb5 2%, #ed99877a 42%, transparent),
+    radial-gradient(ellipse 33px 105px at 15% 102%, #fb91a2, #df81965e 42%, transparent),
+    radial-gradient(ellipse 29px 97px at 87% 106%, #ff94ac, transparent),
+    radial-gradient(ellipse 54px 77px at 6% 83%, #d67968a1, transparent),
+    linear-gradient(170deg, #63465e, #865e74 33%, #49354f 67%, #312539);
+}
+
+:global(body[data-ds-theme='aevora-rain']) .root:not(.hero) .dock,
+:global(body[data-ds-theme='aevora-rain']) .root:not(.hero) .notice {
+  --dsw-alias-label-primary: #fff;
+  --dsw-alias-label-secondary: #fff8fb;
+  --dsw-alias-label-tertiary: #fff7fb;
+  --dsw-alias-label-caption: #fff2f6;
+  --dsw-alias-separator-primary: #ffebf7a1;
+  --dsw-alias-interactive-bg-hover: #40244099;
+  --dsw-focus-ring-color: #fff;
+  color: #fff;
+  text-shadow: 0 1px 3px #26122f;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .root:not(.hero) .dock:not(:empty),
+:global(body[data-ds-theme='aevora-rain']) .root:not(.hero) .notice {
+  background: #32223f63;
+  border-radius: var(--dsw-radius-md);
+  margin-top: 4px;
+  padding-top: 0;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .card {
+  corner-shape: round;
+  transition: box-shadow 160ms ease-out;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .card:not(.cardWorkspaceTrigger)::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: calc(var(--dsw-specific-composer-radius) - 3px);
+  box-shadow: inset 0 1px 0 #fffffff5, inset 0 -1px 0 #c388a059;
+  pointer-events: none;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .input {
+  caret-color: var(--aevora-focus);
+}
+
+:global(body[data-ds-theme='aevora-rain']) .add {
+  background: linear-gradient(155deg, #fff5fa, #ecc4d3);
+  box-shadow: inset 0 1px 1px #fff, 0 1px 3px #81345440;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .input ::selection {
+  background: #e5b1c4;
+  color: var(--aevora-ink);
+}
+
+:global(body[data-ds-theme='aevora-rain']) .add[aria-expanded='true']:not(:disabled) {
+  color: var(--aevora-focus);
+  box-shadow: inset 0 0 0 1px #ae6180, 0 2px 7px #81345438;
+}
+
+@media (hover: hover) {
+  :global(body[data-ds-theme='aevora-rain']) .add:hover:not(:disabled) {
+    color: var(--aevora-focus);
+    box-shadow: inset 0 0 0 1px #ae6180, 0 2px 7px #81345438;
+  }
+
+  :global(body[data-ds-theme='aevora-rain']) .primary:hover:not(:disabled) {
+    background: var(--dsw-specific-send-fill);
+    box-shadow: var(--dsw-specific-send-shadow), 0 0 0 3px #bd608c33;
+  }
+}
+
+:global(body[data-ds-theme='aevora-rain']) :is(.primary, .add):active:not(:disabled) {
+  box-shadow: inset 0 3px 6px #42122782, 0 1px 0 #fff;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .sendFeedback[data-active='aevora-rain'] {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  top: 6px;
+  right: -5px;
+  width: 7px;
+  height: 8px;
+  border-radius: 1px 70% 55% 70%;
+  corner-shape: round;
+  background: radial-gradient(circle at 42% 42%, #fff 10%, #f8bdce 28%, #982b56 76%);
+  box-shadow: 0 0 0 1px #fff9, 0 1px 4px #9f365f85;
+  transform: rotate(45deg);
+}
+
+:global(body[data-ds-theme='aevora-rain']) .sendFeedback > span {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(body[data-ds-theme='aevora-rain']) .sendFeedback[data-active='aevora-rain'] {
+    animation: rain-receipt 620ms cubic-bezier(.4, 0, .65, 1) both;
+  }
+}
+
+@keyframes rain-receipt {
+  0% { opacity: 0; transform: translate(-7px, -7px) rotate(45deg) scale(.5); }
+  23% { opacity: 1; transform: translate(0, 0) rotate(45deg); }
+  68% { opacity: 1; transform: translate(1px, 12px) rotate(45deg); }
+  100% { opacity: 0; transform: translate(-3px, 23px) rotate(45deg) scale(.55); }
+}
+
+@media (forced-colors: active) {
+  :global(body[data-ds-theme='aevora-rain']) .sendFeedback[data-active] {
+    border: 2px solid Highlight;
+  }
+}
+
+:global(body[data-ds-theme='aevora-whale']) .root:not(.hero) {
+  padding-top: 34px;
+  background:
+    var(--aevora-sky-route) center -4px / min(86%, 860px) 55px no-repeat,
+    var(--aevora-sky-clouds) center bottom / 110% 76% no-repeat,
+    radial-gradient(ellipse 75% 45% at 50% 100%, #c5edff, transparent),
+    linear-gradient(#d7f2ff, #87ccff 32%, #c3eaff);
+  box-shadow: inset 0 1px #94bceb, inset 0 3px #fffc, inset 0 4px #ffd9b5;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .root:not(.hero) .dock:not(:empty),
+:global(body[data-ds-theme='aevora-whale']) .root:not(.hero) .notice {
+  --dsw-alias-label-caption: var(--aevora-ink);
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 0 8px;
+  background: #eefaffee;
+  border-radius: var(--dsw-radius-md);
+}
+
+:global(body[data-ds-theme='aevora-whale']) .card {
+  corner-shape: round;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .card:not(.cardWorkspaceTrigger)::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: calc(var(--dsw-specific-composer-radius) - 3px);
+  box-shadow: inset 0 1px 1px #fff, inset 1px 0 0 #e4b8758c, inset -1px 0 0 #52d4ee;
+  pointer-events: none;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .input {
+  caret-color: var(--aevora-focus);
+}
+
+:global(body[data-ds-theme='aevora-whale']) .input ::selection {
+  color: var(--aevora-ink);
+  background: #c4f2fe;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .add {
+  background: linear-gradient(145deg, #fff 20%, #c4f2fe);
+  box-shadow: inset 0 0 0 1px #9ddcff, 0 2px 4px #1366b435;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .add[aria-expanded='true']:not(:disabled) {
+  color: var(--aevora-focus);
+  box-shadow: inset 0 0 0 1px var(--aevora-focus), 0 2px 4px #1366b435;
+}
+
+:global(body[data-ds-theme='aevora-whale']) :is(.add, .primary):active:not(:disabled) {
+  box-shadow: inset 0 2px 4px #114d98a8;
+}
+
+@media (forced-colors: none) {
+  :global(body[data-ds-theme='aevora-whale']) .primary .sendArrow {
+    width: 22px;
+    height: 20px;
+    background: var(--aevora-sky-plane) center / contain no-repeat;
+  }
+
+  :global(body[data-ds-theme='aevora-whale']) .sendArrow path {
+    visibility: hidden;
+  }
+}
+
+@media (hover: hover) {
+  :global(body[data-ds-theme='aevora-whale']) .primary:hover:not(:disabled) {
+    background: var(--dsw-specific-send-fill);
+    box-shadow: var(--dsw-specific-send-shadow), 0 0 0 3px #38efff75;
+  }
+
+  :global(body[data-ds-theme='aevora-whale']) .add:hover:not(:disabled) {
+    color: var(--aevora-focus);
+    box-shadow: inset 0 0 0 1px var(--aevora-focus), 0 2px 4px #1366b435;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(body[data-ds-theme='aevora-whale']) .card {
+    transition: box-shadow 180ms ease-out;
+  }
+
+  :global(body[data-ds-theme='aevora-whale']) .sendArrow {
+    transition: transform 160ms ease-out;
+  }
+
+  :global(body[data-ds-theme='aevora-whale']) .primary:focus-visible .sendArrow {
+    transform: translate(1px, -1px) rotate(-8deg);
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :global(body[data-ds-theme='aevora-whale']) .primary:hover:not(:disabled) .sendArrow {
+    transform: translate(2px, -2px) rotate(-8deg);
+  }
+}
+
+/* The card owns the flight path, even when the primary action becomes Voice chat. */
+:global(body[data-ds-theme='aevora-whale']) .sendFeedback[data-active='aevora-whale'] {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  right: 7%;
+  top: -29px;
+  width: min(34%, 196px);
+  height: 26px;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .sendFeedback > span {
+  position: absolute;
+  display: none;
+  transform: none;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .sendFeedback > span:nth-child(2) {
+  display: block;
+  right: 0;
+  top: 1px;
+  width: 28px;
+  height: 23px;
+  background: var(--aevora-sky-plane) center / contain no-repeat;
+  filter: drop-shadow(0 1px 2px #226acb99);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(body[data-ds-theme='aevora-whale']) .sendFeedback[data-active] > span:nth-child(2) {
+    animation: paper-flight 780ms ease-in-out both;
+  }
+}
+
+@media (min-width: 961px) and (prefers-reduced-motion: no-preference) {
+  :global(body[data-ds-theme='aevora-whale']) .sendFeedback[data-active] > span:first-child {
+    display: block;
+    top: 15px;
+    left: 0;
+    width: 100%;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--aevora-sky-gold) 26%, #ffea95, #e89923);
+    transform: rotate(-4deg);
+    animation: golden-trail 920ms ease-out both;
+  }
+
+  :global(body[data-ds-theme='aevora-whale']) .sendFeedback[data-active] > span:nth-child(3) {
+    display: block;
+    right: -18px;
+    width: 50px;
+    height: 25px;
+    background: var(--aevora-sky-whale) center / contain no-repeat;
+    animation: whale-leap 540ms 480ms ease-out both;
+  }
+}
+
+@container (max-width: 460px) {
+  :global(body[data-ds-theme='aevora-whale']) .sendFeedback[data-active] > span:not(:nth-child(2)) {
+    display: none;
+  }
+}
+
+@keyframes paper-flight {
+  0% { opacity: 0; right: 85%; transform: translateY(8px) rotate(13deg); }
+  23% { opacity: 1; }
+  73% { opacity: 1; right: 3%; transform: translateY(-3px); }
+  100% { opacity: 0; right: 0; transform: translateY(-5px) scale(.7); }
+}
+
+@keyframes golden-trail {
+  0% { clip-path: inset(0 100% 0 0); }
+  60% { clip-path: inset(0); }
+  100% { clip-path: inset(0 0 0 100%); }
+}
+
+@keyframes whale-leap {
+  0% { opacity: 0; transform: translate(-8px, 7px) scale(.6); }
+  42% { opacity: 1; transform: translateY(-4px) rotate(-14deg); }
+  100% { opacity: 0; transform: translate(6px, 5px) rotate(8deg); }
+}

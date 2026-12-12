@@ -8,12 +8,17 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { MemoryEvidenceId, type ConfirmedMemoryInput, type MemoryItem, type MemoryKind } from '../types.ts'
 import { filterMemoryItems, type MemoryProvider } from '../provider.ts'
+import { CONVERSATION_PREFERENCE_POLICY } from '../conversation-preference.ts'
+import { PreferenceReviews } from './PreferenceReviews.tsx'
 import { NS, type MemoryKey } from './locales.ts'
 import css from './MemoryPage.module.css'
 
 /** Client-side provider and mutation callbacks bound by the plugin mount. */
 export interface MemoryPageInjected {
   hooks: { memory: HostObservable<readonly MemoryItem[]> }
+  reload: () => Promise<void>
+  confirm: MemoryProvider['confirm']
+  reject: MemoryProvider['reject']
   createConfirmed: MemoryProvider['createConfirmed']
   update: MemoryProvider['update']
   forget: MemoryProvider['forget']
@@ -53,12 +58,14 @@ export function MemoryPage(props: MemoryPageProps) {
   const [adding, setAdding] = useState(false)
   const [newKind, setNewKind] = useState<MemoryKind>('preference')
   const [newContent, setNewContent] = useState('')
-  const filtered = useMemo(() => filterMemoryItems(snapshot, {
+  const records = useMemo(() => snapshot.filter(item => item.policyVersion !== CONVERSATION_PREFERENCE_POLICY
+    || item.admissionState === 'accepted'), [snapshot])
+  const filtered = useMemo(() => filterMemoryItems(records, {
     includeForgotten: true,
     text,
     ...(kind === 'all' ? {} : { kind }),
-  }), [kind, snapshot, text])
-  const selected = snapshot.find(item => String(item.memoryId) === selectedId) ?? filtered[0]
+  }), [kind, records, text])
+  const selected = records.find(item => String(item.memoryId) === selectedId) ?? filtered[0]
   const hasDetail = selected !== undefined
 
   const run = (action: () => Promise<unknown>): void => {
@@ -143,6 +150,8 @@ export function MemoryPage(props: MemoryPageProps) {
             <div className={css.addActions}><Button size="sm" variant="primary" disabled={pending || newContent.trim().length === 0} onClick={add}>{t('save')}</Button><Button size="sm" variant="outline" disabled={pending} onClick={() => { setAdding(false) }}>{t('cancel')}</Button></div>
           </div> : null}
           <p className={css.notice}>{t('hostNotice')}</p>
+          <PreferenceReviews snapshot={snapshot} t={t} reload={props.reload} confirm={props.confirm}
+            reject={props.reject} forget={forget} disabled={pending || editing || adding} />
           <div className={css.toolbar}>
             <div className={css.filters} role="tablist" aria-label={t('kind')}>
               {(['all', 'fact', 'preference', 'constraint'] as const).map(value => (

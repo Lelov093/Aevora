@@ -1,46 +1,69 @@
-/** Exclude forgotten Memory and dependent recollections from automatic request context. */
+/** Reconcile automatic recall with current Memory records and the owner's diary choices. */
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { MemoryItem, MemoryProvider } from '@deepseek-ai/dsh-experimental-memory'
+import { conversationPreferences, type MemoryItem, type MemoryProvider, type MemoryScope } from '@deepseek-ai/dsh-experimental-memory'
 import { appendPluginRecord, type Session, type SessionEvent, type SessionSeq } from '@deepseek-ai/dsh-session'
-import { memorySourceId } from './activation.ts'
+import { memorySourceId, memoryUnavailable } from './activation.ts'
 import { renderRecallText } from './context-attachment.ts'
-import { hasRecallLayout, recallLayouts, type SavedRecallLocation } from './recall-layout.ts'
+import { recallKey } from './episode-context.ts'
+import { hasRecallLayout, recallEvidence, type SavedRecallLocation } from './recall-layout.ts'
 import { CognitiveSourceId, type ContextFragment, type ContextManifest } from './types.ts'
 
-/**
- * @param items - Current Memory records, including forgotten items.
- * @returns The source IDs of forgotten memories.
- */
-export function forgottenMemorySources(items: readonly MemoryItem[]): Set<CognitiveSourceId> {
-  return new Set(items.filter(item => item.recallState === 'forgotten').map(item => memorySourceId(item.memoryId)))
+/** Live eligibility for the step or attempt about to use the Session surface. */
+export interface RecallPolicy {
+  readonly scope: MemoryScope
+  readonly time: number
+  readonly minimum?: number
+  readonly excluded?: ReadonlySet<string>
 }
 
-/**
- * @param events - Session history with completed traces.
- * @param forgotten - Currently forgotten Memory sources.
- * @returns Replies whose submitted recall included one of those memories.
- */
-export function repliesUsingForgottenMemory(events: readonly SessionEvent[], forgotten: ReadonlySet<CognitiveSourceId>): Set<SessionSeq> {
+function activeMemory(items: readonly MemoryItem[], policy: RecallPolicy) {
+  const active = new Map<string, MemoryItem>()
+  const { blocked } = conversationPreferences(items, policy.time)
+  for (const item of items) {
+    if (blocked.has(item.memoryId) || memoryUnavailable(item, policy.scope, policy.time, policy.minimum)) continue
+    active.set(memorySourceId(item.memoryId), item)
+  }
+  return active
+}
+
+function withdrawnEvidence(
+  events: readonly SessionEvent[], memory: ReadonlyMap<string, MemoryItem>,
+  evidence: ReturnType<typeof recallEvidence>, current?: ContextManifest,
+) {
   const replies = new Set<SessionSeq>()
-  for (const event of events) {
-    if (event.type === 'cognition/trace-end' && event.data.assistantEventSeq !== undefined
-      && event.data.manifest?.fragments.some(fragment => fragment.submitted === 'yes'
-        && fragment.sourceRefs.some(source => forgotten.has(source)))) {
-      replies.add(event.data.assistantEventSeq)
+  const dependent = new Set<string>()
+  function visit(fragments: readonly ContextFragment[], reply?: SessionSeq) {
+    for (const fragment of fragments) {
+      const cited = fragment.sourceEventSeqs?.some(seq => replies.has(seq))
+      if (cited && fragment.sourceRefs.some(ref => !ref.startsWith('memory:'))) dependent.add(fragment.fragmentId)
+      if (reply === undefined || fragment.submitted !== 'yes') continue
+      if (dependent.has(fragment.fragmentId) || fragment.sourceRefs.some(ref => ref.startsWith('memory:')
+        ? memory.get(ref)?.revision !== fragment.sourceRevision
+        : ref.startsWith('diary:') && evidence.enabledPage(ref)?.revision !== fragment.sourceRevision)) {
+        replies.add(reply)
+      }
     }
   }
-  return replies
+  for (const event of events) {
+    if (event.type === 'cognition/trace-end' && event.data.manifest) {
+      visit(event.data.manifest.fragments, event.data.assistantEventSeq)
+    }
+  }
+  if (current) visit(current.fragments)
+  return { replies, dependent }
 }
 
-function addDependentEpisodeSources(
-  fragments: readonly ContextFragment[], replies: ReadonlySet<SessionSeq>, excluded: Set<CognitiveSourceId>,
-): void {
-  for (const fragment of fragments) {
-    if (!fragment.sourceEventSeqs?.some(seq => replies.has(seq))) continue
-    for (const source of fragment.sourceRefs) {
-      if (!source.startsWith('memory:')) excluded.add(source)
-    }
-  }
+/**
+ * @param sessionId - Session that owns the offered excerpts.
+ * @param events - Complete history, including traces no longer on the current surface.
+ * @param items - Memory records allowed by their source owners before ranking.
+ * @param policy - Current scope and accessibility requirements.
+ * @returns Replies that may no longer supply automatic excerpts.
+ */
+export function repliesUsingWithdrawnRecall(
+  sessionId: Session['id'], events: readonly SessionEvent[], items: readonly MemoryItem[], policy: RecallPolicy,
+) {
+  return withdrawnEvidence(events, activeMemory(items, policy), recallEvidence(sessionId, events, true)).replies
 }
 
 function memoryHeading(text: string) {
@@ -53,7 +76,7 @@ function memoryHeading(text: string) {
 function retainedFragments(
   body: string,
   ranges: readonly SavedRecallLocation[],
-  forgotten: ReadonlySet<string>,
+  excluded: ReadonlySet<number>,
   memory: ReadonlyMap<string, MemoryItem>,
 ) {
   const rows = ranges.map(({ start, end, ...source }) => {
@@ -62,8 +85,8 @@ function retainedFragments(
     const alias = heading && /^同 Memory (\d+)\nSource revision: \d+$/u.exec(heading.body)?.[1]
     return { source, text, heading, alias }
   })
-  const removed = rows.filter(row => forgotten.has(row.source.sourceId))
-  const kept = rows.filter(row => !forgotten.has(row.source.sourceId))
+  const removed = rows.filter((_, index) => excluded.has(index))
+  const kept = rows.filter((_, index) => !excluded.has(index))
   const retiredTopics = new Set(removed.flatMap(row => row.heading?.topic ?? []))
   const intactBodies = new Set(kept.flatMap(row => row.heading && !row.alias ? [row.heading.number] : []))
   return kept.flatMap(({ source, text, heading, alias }) => {
@@ -72,8 +95,7 @@ function retainedFragments(
     let fragmentBody = heading.body
     if (alias && !intactBodies.has(alias)) {
       const item = memory.get(source.sourceId)
-      if (item?.revision !== source.revision || item.admissionState !== 'accepted'
-        || item.recallState !== 'enabled' || item.deletionState !== 'active') return []
+      if (item?.revision !== source.revision) return []
       const applicability = item.applicability === undefined ? '' : `\nApplicability: ${item.applicability}`
       fragmentBody = `${item.content}${applicability}\nSource revision: ${item.revision}`
     }
@@ -83,46 +105,55 @@ function retainedFragments(
 }
 
 /**
- * Shadow only existing automatic recall nodes with their eligible fragments.
+ * Keep the latest eligible automatic fragment per source on the active surface.
  * @param session - The Session whose model history is about to be used.
- * @param provider - Current Memory records, including explicitly forgotten ones.
+ * @param provider - Owner of the complete Memory snapshot. Read failures must stop dispatch.
+ * @param policy - Eligibility at the instant of this check.
  * @param current - A just-prepared Manifest whose trace has not settled yet.
  */
-export function excludeForgottenHistory(session: Session, provider: MemoryProvider, current?: ContextManifest): void {
-  const items = provider.list({ includeForgotten: true })
-  const forgotten = forgottenMemorySources(items)
-  if (!forgotten.size) return
+export function reconcileRecallHistory(
+  session: Session, provider: MemoryProvider, policy: RecallPolicy, current?: ContextManifest,
+): void {
   const recalls = session.surface.nodes.flatMap(seq => {
     const event = session.eventAt(seq)
-    if (event?.type !== 'user/message' || event.data.source.kind !== 'conscious-ocean-context') return []
+    if (event?.type !== 'user/message' || event.data.source.kind !== 'conscious-ocean-context' || !event.data.source.sourceRefs.length) return []
     return [{ seq, source: event.data.source, content: event.data.content }]
   })
   if (!recalls.length) return
-
+  const memory = activeMemory(provider.getSnapshot(), policy)
+  const hasEpisodes = recalls.some(({ source }) => source.sourceRefs.some(ref => !ref.startsWith('memory:')))
   const events = session.snapshotEvents()
-  if (recalls.some(({ source }) => source.sourceRefs.some(ref => !ref.startsWith('memory:')))) {
-    const replies = repliesUsingForgottenMemory(events, forgotten)
-    if (replies.size) {
-      for (const event of events) {
-        if (event.type === 'cognition/trace-end' && event.data.manifest) {
-          addDependentEpisodeSources(event.data.manifest.fragments, replies, forgotten)
-        }
-      }
-      if (current) addDependentEpisodeSources(current.fragments, replies, forgotten)
-    }
-  }
-
-  const affected = recalls.flatMap(recall => {
-    const forgottenSources = recall.source.sourceRefs.filter(ref => forgotten.has(ref))
-    return forgottenSources.length ? [{ ...recall, forgottenSources }] : []
-  })
-  if (!affected.length) return
-  const layouts = recallLayouts(events)
-  const memory = new Map<string, MemoryItem>(items.map(item => [memorySourceId(item.memoryId), item]))
-  for (const { seq, source, content, forgottenSources } of affected) {
-    const ranges = layouts.get(seq)
+  // Memory spans always follow their own messages. Diary permissions and reply dependencies can predate them.
+  const first = hasEpisodes ? 0 : recalls.reduce((start, recall) => Math.min(start, recall.seq + 1), events.length)
+  const evidence = recallEvidence(session.id, first ? events.slice(first) : events, true)
+  const dependencies = hasEpisodes ? withdrawnEvidence(events, memory, evidence, current) : undefined
+  // A newly admitted message follows its history. Never reserve a source for a stale or unverifiable copy.
+  const seen = new Set<string>()
+  const replacements = recalls.reverse().flatMap(({ seq, source, content }) => {
+    const ranges = evidence.layouts.get(seq)
     const body = content.length === 1 && content[0]?.type === 'text' ? content[0].text : ''
-    const retained = hasRecallLayout(source, body, ranges) ? retainedFragments(body, ranges, forgotten, memory) : []
+    const located = hasRecallLayout(source, body, ranges)
+    const excluded = new Set<number>()
+    if (located) {
+      ranges.forEach((range, index) => {
+        const ref = range.sourceId
+        const key = recallKey(ref, range.diary)
+        const stale = ref.startsWith('memory:')
+          ? memory.get(ref)?.revision !== range.revision
+          : dependencies?.dependent.has(range.fragmentId)
+            || (ref.startsWith('diary:') && evidence.paragraph(range, seq)?.revision !== range.revision)
+        if (stale || policy.excluded?.has(key) || seen.has(key)) excluded.add(index)
+        else seen.add(key)
+      })
+      if (!excluded.size) return []
+    }
+    const removed = source.sourceRefs.filter((ref, index) => located ? excluded.has(index)
+      : ref.startsWith('memory:') ? !memory.has(ref) : !evidence.enabledPage(ref))
+    const forgottenSources = removed.length ? removed : [...source.sourceRefs]
+    const retained = located ? retainedFragments(body, ranges, excluded, memory) : []
+    return [{ seq, source, forgottenSources, retained }]
+  })
+  for (const { seq, source, forgottenSources, retained } of replacements.reverse()) {
     const placement = { surfaceOp: { op: 'replace' as const, startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] }
     let replacementSeq: SessionSeq
     if (retained.length) {
@@ -138,6 +169,9 @@ export function excludeForgottenHistory(session: Session, provider: MemoryProvid
       replacementSeq = session.append('user/message', createUserMessage({
         source: { ...source, fragmentIds: [], sourceRefs: [] }, content: [],
       }), placement).seq
+    }
+    if (session.surface.nodes.includes(seq) || !session.surface.nodes.includes(replacementSeq)) {
+      throw new Error('Automatic recall replacement did not reach the request surface')
     }
     appendPluginRecord(session, 'plugin:conscious-ocean/history-exclusion', {
       originalSeq: seq, replacementSeq, forgottenSources, wholeMessage: !retained.length,

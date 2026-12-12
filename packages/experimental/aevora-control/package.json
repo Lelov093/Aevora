@@ -26,6 +26,22 @@
       "types": "./lib/types/qq-social-types.d.ts",
       "default": "./lib/types/qq-social-types.js"
     },
+    "./growth-types": {
+      "types": "./lib/types/growth-types.d.ts",
+      "default": "./lib/types/growth-types.js"
+    },
+    "./usage-types": {
+      "types": "./lib/types/usage-types.d.ts",
+      "default": "./lib/types/usage-types.js"
+    },
+    "./mission-types": {
+      "types": "./lib/types/mission-types.d.ts",
+      "default": "./lib/types/mission-types.js"
+    },
+    "./companion-activity-types": {
+      "types": "./lib/types/companion-activity-types.d.ts",
+      "default": "./lib/types/companion-activity-types.js"
+    },
     "./reading-activity-types": {
       "types": "./lib/types/reading-activity-types.d.ts",
       "default": "./lib/types/reading-activity-types.js"
@@ -48,6 +64,10 @@
   "files": [
     "lib/*.js",
     "lib/types/**/*.d.ts",
+    "lib/types/companion-activity-types.js",
+    "lib/types/growth-types.js",
+    "lib/types/usage-types.js",
+    "lib/types/mission-types.js",
     "lib/types/reading-activity-types.js",
     "lib/types/qq-social-types.js",
     "lib/typert.host.js",
@@ -130,6 +150,7 @@
     "@deepseek-ai/dsh-web": "workspace:*",
     "@deepseek-ai/dsh-experimental-client-ui-voice-input": "workspace:*",
     "@deepseek-ai/dsh-fs": "workspace:*",
+    "@deepseek-ai/dsh-goal": "workspace:*",
     "@deepseek-ai/dsh-hmr": "workspace:*",
     "@deepseek-ai/dsh-plugin-manager": "workspace:*",
     "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:*",
@@ -138,6 +159,7 @@
     "@deepseek-ai/dsh-settings": "workspace:*",
     "@deepseek-ai/dsh-storage": "workspace:*",
     "@deepseek-ai/dsh-storage-json": "workspace:*",
+    "@deepseek-ai/dsh-subagent": "workspace:*",
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-text-to-speech": "workspace:*",
     "@deepseek-ai/dsh-tool-present": "workspace:*",

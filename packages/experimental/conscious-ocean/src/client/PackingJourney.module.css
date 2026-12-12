@@ -25,7 +25,9 @@
 .step { padding: 4px 5px; font-size: 11px; color: var(--ocean-muted); }
 .step i { font-style: normal; }
 .step small { font-size: 10px; }
-.phase:hover, .step:hover, .item:hover, .path:hover { border-color: var(--ocean-border); background: var(--ocean-soft); }
+@media (hover: hover) {
+  .phase:hover, .step:hover, .item:hover, .path:hover { border-color: var(--ocean-border); background: var(--ocean-soft); }
+}
 .phase[aria-current], .step[aria-current], .item[aria-pressed="true"] {
   color: var(--ocean-action); border-color: var(--ocean-accent-border); background: var(--ocean-accent-surface);
 }

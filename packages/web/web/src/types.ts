@@ -6,6 +6,25 @@
  */
 
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, ToolCallId } from '@deepseek-ai/dsh-llm'
+
+/** Correlates a provider invocation with its owning operation without carrying the query. */
+export interface WebSearchOwner {
+  sessionId: NonNullable<GenerateOptions['sessionId']>
+  callId: ToolCallId | null
+  queryIndex: number
+}
+
+/** One provider invocation. A rejected provider selection never starts an attempt. */
+export interface WebSearchAttempt extends WebSearchOwner {
+  attemptId: ReturnType<typeof crypto.randomUUID>
+  provider: string
+  startedAt: number
+  durationMs: number
+  status: 'completed' | 'failed' | 'cancelled'
+  reason: string | null
+  credits: number | null
+}
 
 /**
  * What one search-capable backend is asked to search. Each request carries one
@@ -33,6 +52,8 @@ export interface WebSearchRequest {
  * when it cut `sources[]` down to `maxResults`.
  */
 export interface WebSearchResult {
+  /** Provider-reported credits for this one query, when supplied. */
+  credits?: number
   /** Optional provider-generated answer text, search context, or summary. */
   readonly content?: string
   /** Citeable sources, already truncated to the request's `maxResults`. */

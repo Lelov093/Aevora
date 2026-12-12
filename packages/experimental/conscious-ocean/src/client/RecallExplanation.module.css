@@ -1,0 +1,43 @@
+/** Comparison and impact details inside the Aevora reader. */
+dialog:has(.review) {
+  color-scheme: light;
+  --ocean-ink: var(--aevora-ink, #18283f);
+  --ocean-action: var(--aevora-accent, #195b82);
+  --ocean-muted: var(--aevora-ink-muted, #44576a);
+  --ocean-border: var(--aevora-border-soft, #cbdbe6);
+  --ocean-paper: var(--aevora-surface-reading, #fffefd);
+  --ocean-card: var(--aevora-surface-soft, #eff7fb);
+  --ocean-soft: var(--ocean-card);
+  background: var(--ocean-paper);
+  color: var(--ocean-ink);
+}
+.review, .review section, .compare {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.review { grid-template-columns: minmax(0, 1fr); }
+.review :is(p, h4, ul) { margin: 0; }
+.review :is(h4, small), .review > p { color: var(--ocean-muted); font-size: 13px; }
+.review section {
+  gap: 5px;
+  padding: 14px 16px;
+  border-radius: var(--aevora-radius-control, 10px);
+  border: 1px solid var(--ocean-border);
+  background: var(--ocean-paper);
+}
+.compare { grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); align-items: stretch; }
+.compare section { background: var(--ocean-card); align-content: start; }
+.compare strong { font-size: 16px; }
+.review .fragment { border-inline-start: 3px solid var(--ocean-action); }
+.excerpt { max-height: 15rem; overflow: auto; white-space: pre-wrap; }
+.review .impact { margin-top: 6px; gap: 8px; }
+.impact h4 { margin-top: 6px; }
+.impact ul { padding-inline-start: 1.3em; }
+.impact li + li { margin-top: 10px; }
+.impact button { justify-self: start; }
+.review button:focus-visible { outline: 2px solid var(--ocean-action); outline-offset: 2px; }

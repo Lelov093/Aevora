@@ -131,7 +131,14 @@ export class ConfigFormController<T> implements ConfigForm<T> {
     const generation = ++this.writeGeneration
     return this.enqueue(async () => {
       const revision = expectedRevision ?? this.pendingRevision ?? this.getSnapshot().revision
-      const response = await this.ctx.remote.settings.mutate(this.spec.namespace, ownedOps, revision)
+      let response
+      try {
+        response = await this.ctx.remote.settings.mutate(this.spec.namespace, ownedOps, revision)
+      } catch (error) {
+        // A lost answer can follow a committed mutation. Recover before the next queued edit.
+        await this.recover(generation)
+        throw error
+      }
       if (!response.ok) {
         await this.recover(generation)
         return false

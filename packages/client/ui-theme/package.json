@@ -24,6 +24,7 @@
     },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
+    "./assets/*": "./lib/assets/*",
     "./brand-font.css": "./lib/styles/brand-font.css",
     "./locale/*.json": "./locale/*.json"
   },
@@ -66,6 +67,7 @@
     "lib/index.js",
     "lib/client.js",
     "lib/styles",
+    "lib/assets",
     "lib/types/**/*.d.ts"
   ],
   "scripts": {

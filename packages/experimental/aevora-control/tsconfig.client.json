@@ -5,7 +5,7 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
   },
-  "include": ["src/qq-social-types.ts", "src/qq-owner-record.ts", "src/qq-owner-image-record.ts", "src/qq-owner-media-record.ts", "src/reading-activity-types.ts", "src/pet-binding.ts", "src/diary-record.ts", "src/client", "src/companion-message.ts", "src/css-modules.d.ts", "src/douyin-share-record.ts", "src/key-frame-receipt.ts", "src/observation-sharing.ts"],
+  "include": ["src/mission-types.ts", "src/qq-social-types.ts", "src/qq-owner-record.ts", "src/qq-owner-image-record.ts", "src/qq-owner-media-record.ts", "src/reading-activity-types.ts", "src/pet-binding.ts", "src/companion-activity-types.ts", "src/growth-types.ts", "src/usage-types.ts", "src/diary-record.ts", "src/client", "src/companion-message.ts", "src/css-modules.d.ts", "src/douyin-share-record.ts", "src/key-frame-receipt.ts", "src/observation-sharing.ts"],
   "references": [
     { "path": "../../api/gateway/tsconfig.client.json" },
     { "path": "../../api/remote-access/tsconfig.client.json" },
@@ -27,6 +27,7 @@
     { "path": "../../client/ui-workspace" },
     { "path": "../../core/session" },
     { "path": "../aevora-identity/tsconfig.client.json" },
+    { "path": "../conscious-ocean/tsconfig.client.json" },
     { "path": "../client-ui-voice-input/tsconfig.client.json" },
     { "path": "../../util/brand" }
   ]

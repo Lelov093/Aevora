@@ -49,7 +49,9 @@ body[data-ds-theme='azure-bloom'] {
 }
 
 /* Spring Cel layers its controls over a continuous, painted window ground. */
-body[data-ds-theme='aevora'] {
+body[data-ds-theme='aevora'],
+body[data-ds-theme='aevora-rain'],
+body[data-ds-theme='aevora-whale'] {
   --aevora-font-family-text: 'Noto Sans SC', 'Microsoft YaHei UI', 'Segoe UI', 'PingFang SC', system-ui, sans-serif;
   --dsw-font-family: var(--dsh-font-family-text, var(--aevora-font-family-text)), var(--aevora-font-family-text);
   --dsw-font-family-brand: 'Trebuchet MS', var(--aevora-font-family-text);
@@ -62,19 +64,38 @@ body[data-ds-theme='aevora'] {
   background-color: var(--dsw-alias-bg-base);
 }
 
-body[data-ds-theme='aevora'] [data-conscious-ocean-visual] {
+/* Only the expanded sidebar consumes this URL. A missing image leaves the solid frame intact. */
+body[data-ds-theme='aevora-rain'] {
+  --aevora-rain-scene: url('../client/assets/dusk-tram.webp');
+}
+
+body[data-ds-theme='aevora-whale'] {
+  --aevora-sky-whale: url('../client/assets/sky-courier.webp');
+  --aevora-sky-clouds: url('../client/assets/cloud-bank.svg');
+  --aevora-sky-islands: url('../client/assets/sky-port.svg');
+  --aevora-sky-wing: url('../client/assets/sky-wing.svg');
+  --aevora-sky-plane: url('../client/assets/paper-plane.svg');
+  --aevora-sky-route: url('../client/assets/sky-route.svg');
+}
+
+body[data-ds-theme='aevora'] [data-conscious-ocean-visual],
+body[data-ds-theme='aevora-rain'] [data-conscious-ocean-visual],
+body[data-ds-theme='aevora-whale'] [data-conscious-ocean-visual] {
   --dsw-font-family: var(--dsh-font-family-text, var(--dsh-font-family-text-default)), var(--dsh-font-family-text-default);
 }
 
 body[data-ds-theme='azure-bloom'] button,
-body[data-ds-theme='aevora'] button {
+body[data-ds-theme='aevora'] button,
+body[data-ds-theme='aevora-rain'] button,
+body[data-ds-theme='aevora-whale'] button {
   transition-property: background-color, border-color, color, box-shadow;
   transition-duration: 180ms;
   transition-timing-function: cubic-bezier(.2, 0, 0, 1);
 }
 
 body[data-ds-theme='azure-bloom'] button:focus-visible,
-body[data-ds-theme='aevora'] button:focus-visible {
+body[data-ds-theme='aevora'] button:focus-visible,
+body[data-ds-theme^='aevora-'] button:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
@@ -89,7 +110,10 @@ body[data-ds-theme='azure-bloom'] button:active:not(:disabled) {
   body[data-ds-theme='azure-bloom'] *::after,
   body[data-ds-theme='aevora'] *,
   body[data-ds-theme='aevora'] *::before,
-  body[data-ds-theme='aevora'] *::after {
+  body[data-ds-theme='aevora'] *::after,
+  body[data-ds-theme^='aevora-'] *,
+  body[data-ds-theme^='aevora-'] *::before,
+  body[data-ds-theme^='aevora-'] *::after {
     animation: none !important;
     transition: none !important;
   }

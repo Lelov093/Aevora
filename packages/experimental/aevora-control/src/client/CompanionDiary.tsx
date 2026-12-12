@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { ConversationNodeDefinitionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { useState } from 'react'
-import { Button, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, TextArea } from './AevoraControls.tsx'
 import css from './CompanionDiary.module.css'
 import { DIARY_PAGE, diaryPage, type DiaryPage } from '../diary-record.ts'
 import type { AevoraControlKey } from './locales.ts'
@@ -38,7 +38,8 @@ type DiaryProps = {
 
 const sourceLabels = { user: 'diaryUser', companion: 'diaryCompanion', activity: 'diaryActivity', reading: 'diaryReading' } as const
 
-function DiarySources({ page, label }: { page: DiaryPage; label: Labels }) {
+/** @param props - Saved evidence and diary labels. @returns The original source list or reading link. */
+export function DiarySources({ page, label }: { page: Pick<DiaryPage, 'sources' | 'url'>; label: Labels }) {
   if (page.sources?.length) return <details className={css.sources}>
     <summary>{label('diarySources')} ({page.sources.length})</summary>
     <ul>{page.sources.map(item => <li key={item.seq}>
@@ -79,20 +80,20 @@ export function DiaryRow(props: DiaryProps) {
       finally { wait(false) }
     }}>
       <blockquote className={css.quote}>{page.paragraphs[selected]}</blockquote>
-      <label>{label('diaryQuestion')} <textarea rows={3} maxLength={500} disabled={busy} value={question} onChange={e => edit(e.target.value)} /></label>
-      <Button variant="primary" size="sm" type="submit" disabled={busy || !question.trim()}>{label(busy ? 'diarySending' : 'diarySend')}</Button>
+      <label>{label('diaryQuestion')} <TextArea rows={3} maxLength={500} disabled={busy} value={question} onChange={e => edit(e.target.value)} /></label>
+      <Button type="submit" disabled={busy || !question.trim()}>{label(busy ? 'diarySending' : 'diarySend')}</Button>
       {error && <p role="alert">{error}</p>}
     </form>
   if (props.paragraph !== undefined) return <>{form}{source}</>
   return <details open className={css.paper}>
     <summary className={css.heading}><span className={css.title}>{page.author} · {label('diaryTitle')}</span>
       <time dateTime={page.writtenAt}>{props.openParagraph ? props.writtenTime : new Date(page.writtenAt).toLocaleDateString()}</time>
-      <IconChevronDownOutlineRegular size={16} /></summary>
+      <i aria-hidden="true" /></summary>
     <small className={css.readAt}>{page.day
       ? <>{label('diaryDay')} <time dateTime={page.day}>{page.day}</time></>
       : <>{label('diaryReadAt')} <time dateTime={page.readAt}>{new Date(page.readAt).toLocaleString()}</time></>}</small>
     {page.paragraphs.map((p, i) => <section className={css.passage} data-selected={selected === i} key={i}><p className={css.prose}>{p}</p>
-      <Button variant="ghost" size="sm" type="button" disabled={busy} aria-pressed={selected === i}
+      <Button type="button" disabled={busy} aria-pressed={selected === i}
         onClick={() => { if (props.openParagraph) props.openParagraph(i); else { select(i); report('') } }}>{label('diaryAsk')} {i + 1}</Button>
     </section>)}
     {source}{props.openParagraph && props.memoryControl}{form}

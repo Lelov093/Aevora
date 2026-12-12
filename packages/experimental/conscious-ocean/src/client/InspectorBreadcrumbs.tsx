@@ -56,7 +56,7 @@ export function sameReadingPage(a: InspectorRoute, b: InspectorRoute) {
 export function InspectorBreadcrumbs({trail,t,restore}:{trail:Crumb[];t:T;restore:(i:number)=>void}) {
   if (trail.length < 2) return null
   return <nav className={css.breadcrumbs} aria-label={t('inspectorPath')}>{trail.map((c,i)=>
-    <span key={c.route.kind}>{i>0 && <i aria-hidden="true">›</i>}{i===trail.length-1
+    <span key={JSON.stringify(c.route)}>{i>0 && <i aria-hidden="true">›</i>}{i===trail.length-1
       ? <span aria-current="page">{c.label}</span>
       : <button type="button" aria-label={t('backToReading',{label:c.label})} onClick={()=>restore(i)}>{c.label}</button>}</span>
   )}</nav>

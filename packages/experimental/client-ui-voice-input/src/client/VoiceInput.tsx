@@ -18,8 +18,11 @@ import css from './VoiceInput.module.css'
 import type { ContinuousVoice, ContinuousState } from './continuous.ts'
 import type { createChatConsent } from './chat-consent.ts'
 
+import type { RecognitionReceipt } from './recognition-usage.ts'
+
 /** Host calls injected without exposing a Cordis Context to React. */
 export interface VoiceInputActions {
+  reportRecognition?: (session: VoiceInputProps['sessionId'], receipt: RecognitionReceipt) => void
   /** Create one optional foreground-initiated voice mode.
    * @param session - native Session.
    * @param selection - explicit ASR selection.
@@ -93,7 +96,7 @@ async function disposeLive(capture: LiveRecognition): Promise<void> {
 /** Render dictation and voice-chat actions, or controls for the active voice operation. */
 export function VoiceInput({ sessionId, inputActions, locked, onActiveChange,
   createRecording, createLive, createContinuous, getContinuous, ensureContinuousSession, transcribe, openSettings,
-  publishVoicePresence, bindChatRequest, chatConsent, useSpeechReadiness, usePluginNavigation, t }: VoiceInputProps) {
+  publishVoicePresence, bindChatRequest, chatConsent, useSpeechReadiness, usePluginNavigation, reportRecognition, t }: VoiceInputProps) {
   const readiness = useSpeechReadiness(value => value), catalog = readiness.catalog
   const navigable = usePluginNavigation(present => present)
   const provider = catalog?.providers.find(item => item.id === catalog.selection.providerId)
@@ -185,7 +188,19 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange,
       const audio = await active.capture.stop(active.maxDurationSeconds)
       if (run !== generation.current) return
       if (audio.byteLength > active.maxAudioBytes) { feedback(t('tooLarge')); return }
+      const started = performance.now()
       const result = await transcribe({ audioBase64: audioBase64(audio), ...active.selection }, active.abort.signal)
+        .catch((error: unknown) => {
+          reportRecognition?.(sessionId, { provider: active.selection.providerId,
+            status: active.abort.signal.aborted ? 'cancelled' : 'failed', reason: 'transport',
+            durationMs: Math.round(performance.now() - started),
+            usage: { inputTokens: null, outputTokens: null, audioSeconds: null } })
+          throw error
+        })
+      reportRecognition?.(sessionId, { provider: active.selection.providerId,
+        status: result.ok ? 'completed' : active.abort.signal.aborted ? 'cancelled' : 'failed',
+        reason: result.ok ? null : result.error.code, durationMs: Math.round(performance.now() - started),
+        usage: { inputTokens: null, outputTokens: null, audioSeconds: result.ok ? result.value.audioSeconds : null } })
       if (run !== generation.current) return
       if (!result.ok) { feedback(t('failed', { message: result.error.message })); return }
       if (result.value.text.trim() === '') { feedback(t('empty')); return }
@@ -232,7 +247,7 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange,
       const operation = createLive((snapshot) => { if (run === generation.current) setLiveSnapshot(snapshot) })
       live.current = operation
       setLiveSnapshot({ phase: 'connecting', text: '', reason: null, usage: { inputTokens: null, outputTokens: null, audioSeconds: null }, requestSeconds: null })
-      operation.start(catalog.selection, provider.streaming.sampleRate)
+      operation.start(catalog.selection, provider.streaming.sampleRate, value => reportRecognition?.(sessionId, value))
     } catch (_captureBusy) { feedback(t('live.busy')) }
   }
   const startContinuous = (retainedText = ''): void => {

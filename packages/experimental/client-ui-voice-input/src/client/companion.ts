@@ -61,6 +61,7 @@ export class CompanionVoice {
   readonly state = createSnapshotStore<CompanionVoiceState>(idle)
   private consentRequest: StartVoice | undefined
   private run: VoiceRun | undefined
+  private stopping: VoiceRun | undefined
   private releasing: Promise<void> | undefined
 
   /** @param output - Primary Client speaker. @param readiness - Installed recognition providers.
@@ -74,7 +75,7 @@ export class CompanionVoice {
     private readonly createInput: (session: SessionId, selected: Selection, input: CompanionInput) => ContinuousVoice) {}
 
   /** Whether the original composer must leave the device to the companion. */
-  get occupied(): boolean { return this.run !== undefined || this.releasing !== undefined }
+  get occupied(): boolean { return this.run !== undefined || this.stopping !== undefined || this.releasing !== undefined }
 
   /** @param sessionId - Retained Session. @param submitted - Observer for native voice prompt admissions. */
   start(sessionId: SessionId, submitted: Submission): void {
@@ -105,14 +106,17 @@ export class CompanionVoice {
     this.activate(request)
   }
 
-  /** Release the microphone independently, or prepare it again on explicit request. */
-  toggleMicrophone(): void {
+  /** Toggle capture from the current device state. */
+  toggleMicrophone(): void { this.setMicrophone(!this.state.getSnapshot().microphone) }
+
+  /** @param enabled - Requested capture state. Repeating a stop must never acquire the device. */
+  setMicrophone(enabled: boolean): void {
     const run = this.run
     const state = this.state.getSnapshot()
-    if (run === undefined || state.phase !== 'ready') return
-    if (run.input !== undefined) {
+    if (run === undefined || state.phase !== 'ready' || enabled === (run.input !== undefined)) return
+    if (!enabled) {
       this.releaseInput(run)
-      this.state.set({ ...state, microphone: false, listening: false })
+      this.state.set({ ...state, microphone: false, listening: false, level: undefined })
       return
     }
     if (!this.matches(run.selected)) { this.stop(false, 'changed'); return }
@@ -120,11 +124,14 @@ export class CompanionVoice {
     void Promise.resolve(run.inputRelease).then(() => { if (this.run === run) this.openInput(run) })
   }
 
-  /** Drop current and queued playback while leaving the microphone at its current setting. */
-  toggleSpeaker(): void {
+  /** Toggle playback without changing capture. */
+  toggleSpeaker(): void { this.setSpeaker(!this.state.getSnapshot().speaker) }
+
+  /** @param enabled - Requested playback state. Disabling also drops queued speech. */
+  setSpeaker(enabled: boolean): void {
     const state = this.state.getSnapshot()
-    if (this.run !== undefined && state.phase === 'ready' && this.output.setCompanionSpeaker(!state.speaker)) {
-      this.state.set({ ...state, speaker: !state.speaker })
+    if (this.run !== undefined && state.phase === 'ready' && enabled !== state.speaker && this.output.setCompanionSpeaker(enabled)) {
+      this.state.set({ ...state, speaker: enabled })
     }
   }
 
@@ -159,16 +166,22 @@ export class CompanionVoice {
   /** @param quiet - Keep the inactive quiet indicator. @param issue - Reason for ending the activity. */
   stop(quiet = false, issue?: VoiceIssue): void {
     this.consentRequest = undefined
-    const run = this.run
+    const run = this.run ?? this.stopping
     this.run = undefined
     if (run !== undefined) {
+      // Retain the owner for retry if a device throws during synchronous shutdown.
+      this.stopping = run
       run.offOutput?.()
       run.offReply?.()
       run.activity.abort()
-      if (run.output !== undefined) this.output.stop('companion', quiet ? 'quiet' : 'voice-ended')
+      try {
+        this.releaseInput(run)
+      } finally {
+        if (run.output !== undefined) this.output.stop('companion', quiet ? 'quiet' : 'voice-ended')
+      }
       run.offPlayback?.()
-      this.releaseInput(run)
       const release = Promise.allSettled([run.output, run.inputRelease, this.output.settleStop(), run.reporter.settled()]).then(() => {})
+      this.stopping = undefined
       this.releasing = release
       void release.then(() => { if (this.releasing === release) this.releasing = undefined })
     }
@@ -275,8 +288,8 @@ export class CompanionVoice {
   private releaseInput(run: VoiceRun): void {
     const input = run.input
     if (input === undefined) return
-    delete run.input
     input.off()
     run.inputRelease = input.mode.dispose()
+    delete run.input
   }
 }

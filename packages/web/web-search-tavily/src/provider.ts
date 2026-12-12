@@ -32,7 +32,9 @@ export function mapTavilyResponse(response: TavilySearchResponse): WebSearchResu
   if (!Array.isArray(response.results)) throw new TypeError('Tavily response results must be an array')
   const sources = response.results.map(mapTavilyResult)
   const answer = typeof response.answer === 'string' && response.answer.length > 0 ? response.answer : undefined
-  return { ...answer !== undefined ? { content: answer } : {}, sources, truncated: false }
+  const credits = response.usage?.credits
+  return { ...answer !== undefined ? { content: answer } : {}, sources, truncated: false,
+    ...typeof credits === 'number' && Number.isFinite(credits) && credits >= 0 ? { credits } : {} }
 }
 
 export class TavilySearchProvider implements WebSearchProvider {

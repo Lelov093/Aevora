@@ -24,6 +24,7 @@ import { RecordingError } from './audio.ts'
 import { createRecognitionSettings, type RecognitionSettingsFace } from './recognition-settings.ts'
 import { RecognitionSettings, RecognitionToast } from './RecognitionSettings.tsx'
 import { ContinuousVoice } from './continuous.ts'
+import { reportRecognition } from './recognition-usage.ts'
 import { CompanionVoice } from './companion.ts'
 import { createTurnSettings } from './turn-settings.ts'
 import { TurnSettings } from './TurnSettings.tsx'
@@ -78,6 +79,7 @@ function registerUi(ctx: Context): void {
     }, 'voice-input: plugin navigation presence')
   })
   const actions: VoiceInputInjected = {
+    reportRecognition: (id, receipt) => reportRecognition(ctx, id, receipt),
     publishVoicePresence: (sessionId, next) => {
       const current = voicePresence.getSnapshot()
       if (next === null) {

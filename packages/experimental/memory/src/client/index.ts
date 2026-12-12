@@ -53,6 +53,9 @@ export async function apply(ctx: ClientContext): Promise<() => Promise<void>> {
     const t = child.locale.bind(NS)
     const injected: MemoryPageInjected = {
       hooks: controller.hooks,
+      reload: controller.load,
+      confirm: controller.confirm,
+      reject: controller.reject,
       update: controller.update,
       createConfirmed: controller.createConfirmed,
       forget: controller.forget,

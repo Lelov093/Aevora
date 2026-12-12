@@ -1,10 +1,9 @@
 /** QQ Bot participation in authorized private chats and groups. */
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Service, type Context } from '@deepseek-ai/cordis'
-import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { createSystemMessage, createUserMessage, type Message, type LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord, SessionId, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable, type KvTable } from '@deepseek-ai/dsh-storage-domain'
@@ -18,6 +17,8 @@ import { QQ_REVIEW_REQUEST, QQ_REVIEW_RESULT, citedAnswer, reviewHistory } from 
 import { runAudienceTurn } from './qq-audience-turn.ts'
 import { groupActions, groupReplyText, localQqQuote, matchesQqTopic, missingGroupQuote, qqAudiencePrompt, qqHistoryLine } from './qq-context.ts'
 import { connectQq, type QqIncoming, type QqGroupReply, type QqMediaAddress, type QqOwnerMediaUpload } from './qq-connection.ts'
+import { qqAccountSchema, qqCredential, saveQqAccount, type QqAccount as Account } from './qq-account.ts'
+import { qqDigest as digest, qqRuleKey as ruleKey, qqInboxSummary, qqSeen, reconcileQqInbox, reserveQqInput, sameQqAddress, type QqSeen } from './qq-inbox.ts'
 import { QqImageError, qqOwnerFaceText } from './qq-inbound-media.ts'
 import { ownerAttachmentLabel, prepareOwnerAttachments, type QqReceiveLimits } from './qq-owner-receive.ts'
 import type { QqRule, QqRuleChange, QqSessionChoice, QqSocialState, QqReviewTarget, QqReviewQuery, QqReviewPage, QqReviewAnswer, QqReviewSource, QqReviewRow } from './qq-social-types.ts'
@@ -30,7 +31,6 @@ import { QQ_OWNER_MEDIA_DELIVERY, type QqMediaActionId, type QqMediaBinding, typ
   type QqMediaRejection, type QqOwnerMediaDelivery } from './qq-owner-media-record.ts'
 import { QqMediaRefusal, qqMediaFileType, readQqMedia } from './qq-media-content.ts'
 
-const accountSchema = z.object({ partner: z.string(), appId: z.string(), enabled: z.boolean(), revision: z.int() })
 const peer = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u)
 const turnControls = z.object({
   maxTokens: z.int().positive().exactOptional(), maxCalls: z.int().positive().exactOptional(),
@@ -41,12 +41,9 @@ const options = z.object({ kind: z.enum(['private', 'group']), peer, controls: t
 const ruleSchema = options.extend({ partner: z.string(), appId: z.string(), epoch: z.int(), revision: z.int(),
   pendingEvent: z.string().optional(), provider: z.string(), model: z.string(), since: z.number(), lastAt: z.number(), last: z.string(), receipt: z.string(),
   history: z.array(qqHistoryLine), sessionTarget: z.string().optional(), previousTargets: z.array(z.string()).optional(), generation: z.int().optional(), ownerSession: z.string().optional(), ownerTitle: z.string().optional() })
-type Account = z.infer<typeof accountSchema>
 type Rule = z.infer<typeof ruleSchema>
-type Tables = { account: KvTable<string, Account>; rules: KvTable<string, Rule>; seen: KvTable<string, string> }
+type Tables = { account: KvTable<string, Account>; rules: KvTable<string, Rule>; seen: KvTable<string, QqSeen> }
 const emptyAccount: Account = { partner: '', appId: '', enabled: false, revision: 0 }
-const digest = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
-const ruleKey = (a: Account, scope: 'private' | 'group', id: string) => digest(a.appId, a.partner, scope, id)
 const resultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('reply'), text: z.string().trim().min(1) }),
   z.object({ action: z.literal('skip') }), z.object({ action: z.literal('wait') }),
@@ -141,8 +138,8 @@ export class QqSocial extends TypertRemoteService {
     this.ownerImages = await this.ctx.sessionProjections.register(qqOwnerImages)
     const domain = await this.ctx.storageDomain.open(defineDomain({
       name: 'aevora_qq_' + digest(this.ctx.profileContext.dir), version: 1,
-      tables: { account: domainTable<string, Account>(accountSchema), rules: domainTable<string, Rule>(ruleSchema),
-        seen: domainTable<string, string>(z.string()) },
+      tables: { account: domainTable<string, Account>(qqAccountSchema), rules: domainTable<string, Rule>(ruleSchema),
+        seen: domainTable<string, QqSeen>(qqSeen) },
     }))
     this.tables = { account: domain.table('account'), rules: domain.table('rules'), seen: domain.table('seen') }
     yield async () => {
@@ -153,9 +150,12 @@ export class QqSocial extends TypertRemoteService {
       delete this.tables
       await domain.close()
     }
-    for (const [key, rule] of this.tables.rules.entries()) {
-      if (rule.last === 'considering') await this.tables.rules.put(key, { ...rule, last: 'unknown' })
-    }
+    await this.serialized(async db => {
+      await reconcileQqInbox(this.ctx, db.seen)
+      for (const [key, rule] of db.rules.entries()) {
+        if (rule.last === 'considering') await db.rules.put(key, { ...rule, last: 'unknown' })
+      }
+    })
     this.ownerMedia = new QqOwnerMediaTurns(this.ctx, {
       desktop: session => this.ownerMediaRoute(session),
       current: (session, route) => this.currentMediaBinding(session, route),
@@ -185,6 +185,10 @@ export class QqSocial extends TypertRemoteService {
       const own = a.partner === binding.partnerId
       const selected = this.ctx.get('agents')?.get(binding.sessionId)?.model.current()
       const rules = [...db.rules.entries()].map(([, r]) => r).filter(r => own && r.appId === a.appId && r.partner === a.partner)
+      const inbox = own && !principalOf(this.ctx.invocation) ? qqInboxSummary(db.seen, new Map(rules.map(rule => {
+        const key = ruleKey(a, rule.kind, rule.peer)
+        return [key, { address: this.ruleAddress(rule, key), active: rule.active && a.enabled && rule.epoch === a.revision }]
+      }))) : undefined
       const titles = new Map<string, string>()
       if (rules.some(r => r.sessionTarget || r.ownerSession)) {
         const { items } = await this.ctx.sessionController.list({}, new AbortController().signal)
@@ -194,9 +198,12 @@ export class QqSocial extends TypertRemoteService {
         }
       }
       return { partner: binding.partnerId, name: binding.partnerName, appId: own ? a.appId : '', revision: a.revision,
+        ...(!own && a.enabled && { occupied: true }),
+        ...(inbox?.legacy && { unverifiedLegacy: inbox.legacy }),
         active: own && a.enabled, status: own ? this.status : 'off', selectedModel: selected?.model ?? '', selectedProvider: selected?.provider ?? '',
         pairing: own && this.pairing && Date.now() < this.pairing.expires ? { ...this.pairing } : null,
         rules: rules.map((r): QqRule => ({ kind: r.kind, peer: r.peer, label: r.label, topic: r.topic, minutes: r.minutes,
+            ...inbox?.byRule.get(ruleKey(a, r.kind, r.peer)),
             ...(r.allTopics === true && { allTopics: true }), ...(r.controls && { controls: r.controls }),
             ...(r.ownerSession && { ownerSession: r.ownerSession, ownerTitle: titles.get(r.ownerSession) || (r.ownerTitle !== r.ownerSession && r.ownerTitle) || '' }),
             ...(r.sessionTarget && { sessionTarget: r.sessionTarget, sessionTitle: titles.get(r.sessionTarget) || '' }),
@@ -224,7 +231,7 @@ export class QqSocial extends TypertRemoteService {
     this.lifetime = (async () => {
       await previous
       if (controller.signal.aborted) return
-      const value = await this.ctx.credentials.resolve(credentialRef('AEVORA_QQBOT_SECRET_' + account.appId))
+      const value = await this.ctx.credentials.resolve(qqCredential(account))
       if (!value || controller.signal.aborted) { if (!controller.signal.aborted) this.status = 'failed'; return }
       await connectQq(account.appId, value.value, controller.signal, (ready, reply, upload) => {
         if (!controller.signal.aborted) {
@@ -246,20 +253,23 @@ export class QqSocial extends TypertRemoteService {
     })().catch(() => { if (!controller.signal.aborted) this.status = 'failed' })
   }
 
-  /** Configure or disconnect this companion's gateway. Credentials are stored by the native credential service. */
+  /**
+   * Switch gateways only after the Profile has committed the selected credential.
+   * @param partner - Companion selected when opening the connection form.
+   * @param expectedRevision - Displayed account revision.
+   * @param appId - QQ Bot AppID.
+   * @param enabled - Connect or disconnect the bot.
+   * @param secret - Replacement value for the native credential service. Omit to reuse the saved reference.
+   * @returns Current connection settings without any secret values or references.
+   */
   @Remote
-  async connection(partner: string, expectedRevision: number, appId: string, enabled: boolean): Promise<QqSocialState> {
+  async connection(partner: string, expectedRevision: number, appId: string, enabled: boolean, secret?: string): Promise<QqSocialState> {
+    const invocation = this.ctx.invocation
     await this.serialized(async db => {
-      const old = db.account.get('bot') ?? emptyAccount
-      if (this.ctx.aevoraCompanions.selected() !== partner || old.revision !== expectedRevision
-        || (old.enabled && old.partner !== partner)) throw Error('QQ_CONNECTION_CHANGED')
-      if (!/^\d{1,32}$/u.test(appId) || (!enabled && (old.appId !== appId || old.partner !== partner))) throw Error('QQ_APP_ID')
-      if (enabled && !await this.ctx.credentials.resolve(credentialRef('AEVORA_QQBOT_SECRET_' + appId))) throw Error('QQ_CREDENTIAL_MISSING')
-      if (this.ctx.aevoraCompanions.selected() !== partner) throw Error('QQ_CONNECTION_CHANGED')
-      const account = { partner, appId, enabled, revision: old.revision + 1 }
-      await db.account.put('bot', account)
+      const account = await saveQqAccount(db.account, this.ctx.credentials, { partner, expectedRevision, appId, enabled, secret },
+        () => !this.closing && !invocation?.signal.aborted && !principalOf(invocation) && this.ctx.aevoraCompanions.selected() === partner)
       this.stop()
-      if (enabled) this.start(account)
+      if (account.enabled && !this.closing) this.start(account)
     })
     return this.read()
   }
@@ -341,6 +351,10 @@ export class QqSocial extends TypertRemoteService {
   private address(rule: Rule, session: Pick<Session, 'id'>): QqAudience {
     return { profile: digest(this.ctx.profileContext.dir), partner: rule.partner, appId: rule.appId, kind: rule.kind, peer: rule.peer,
       sessionId: session.id, accountRevision: rule.epoch, generation: rule.generation ?? 0, revision: rule.revision, access: rule.ownerSession ? 'owner' : 'external' }
+  }
+
+  private ruleAddress(rule: Rule, key: string) {
+    return this.address(rule, { id: SessionId(rule.ownerSession || rule.sessionTarget || 'session-aevora-qq-' + key) })
   }
 
   private reviewSessions(rule: Rule | undefined, key: string) {
@@ -802,13 +816,30 @@ export class QqSocial extends TypertRemoteService {
         return
       }
       if (/AEVORA-[0-9A-F]{10}/u.test(msg.text)) return
+      let pending = db.seen.get(eventKey)
+      if (pending !== undefined) {
+        if (typeof pending !== 'string' && pending.stage === 'received') return
+        await reconcileQqInbox(this.ctx, db.seen, eventKey)
+        pending = db.seen.get(eventKey)
+        if (!pending || typeof pending === 'string' || pending.stage !== 'reserved' || pending.problem !== 'missing') return
+      }
       const r = this.allowed(db, a, key)
-      if (!r || !Number.isFinite(msg.at) || msg.at < r.since || db.seen.get(eventKey)) return
+      if (!r || !Number.isFinite(msg.at) || msg.at < r.since) return
       if (msg.kind === 'private' && msg.sender !== r.peer) return
-      if (!msg.text && !r.ownerSession) return
+      if (!msg.text && (!r.ownerSession || !msg.attachments?.length)) return
+      if (pending) {
+        if (!sameQqAddress(pending.audience, this.ruleAddress(r, key))) return
+        const replay = reserveQqInput(pending.audience, msg, pending.fromSeq)
+        if (pending.content !== replay.content || pending.media !== replay.media || pending.messageId !== msg.id
+          || r.pendingEvent === eventKey) {
+          await db.seen.put(eventKey, { ...pending, problem: 'mismatch' })
+          return
+        }
+      }
       let agent: Agent
       try {
-        agent = r.ownerSession ? await this.boundChat(SessionId(r.ownerSession)) : await this.externalChat(r, key)
+        const original = pending?.audience.sessionId ?? r.ownerSession
+        agent = original ? await this.boundChat(SessionId(original)) : await this.externalChat(r, key)
       } catch (error) {
         await db.rules.put(key, { ...r, last: 'target-unavailable' })
         throw error
@@ -849,19 +880,17 @@ export class QqSocial extends TypertRemoteService {
         content: ownerText ? [{ type: 'text', text: ownerText }] : [],
       }) : undefined
       if (nativeInput && incoming) incoming.nativeMessageId = nativeInput.id
-      await db.seen.put(eventKey, 'reserved:' + session.id)
-      let receivedSeq
-      try {
-        receivedSeq = appendPluginRecord(session, QQ_AUDIENCE_MESSAGE, { ...audience, sender: msg.sender, at: msg.at,
-          delivery: { kind: 'received', messageId: msg.id }, text: msg.text, ...(msg.index && { index: msg.index }),
-          ...(msg.quote && { quote: msg.quote }), ...(msg.quoteText !== undefined && { quoteText: msg.quoteText }),
-          ...(msg.addressedElsewhere && { addressedElsewhere: true }) })
-        if (ownerChat && incoming) appendPluginRecord(ownerChat, QQ_OWNER_MESSAGE, incoming)
-        if (!await this.ctx.sessions.flush(session)) throw Error('QQ_RECEIPT_NOT_SAVED')
-      } catch (error) {
-        await db.rules.put(key, { ...r, last: 'unknown' })
-        throw error
-      }
+      if (pending && !sameQqAddress(pending.audience, audience)) return
+      await db.seen.put(eventKey, pending ? { ...pending, problem: 'unconfirmed' } : reserveQqInput(audience, msg, session.seq))
+      if (!this.allowed(db, a, key, r.revision) || this.ctx.sessions.get(session.id) !== session
+        || this.ctx.workspaceRegistry.archivedSessionIds.includes(session.id)) return
+      const receivedSeq = appendPluginRecord(session, QQ_AUDIENCE_MESSAGE, { ...audience, sender: msg.sender, at: msg.at,
+        delivery: { kind: 'received', messageId: msg.id }, text: msg.text, ...(msg.index && { index: msg.index }),
+        ...(msg.quote && { quote: msg.quote }), ...(msg.quoteText !== undefined && { quoteText: msg.quoteText }),
+        ...(msg.addressedElsewhere && { addressedElsewhere: true }) })
+      const ownerSeq = ownerChat && incoming ? appendPluginRecord(ownerChat, QQ_OWNER_MESSAGE, incoming) : undefined
+      if (!await this.ctx.sessions.flush(session)) throw Error('QQ_RECEIPT_NOT_SAVED')
+      await db.seen.put(eventKey, { stage: 'received', audience, messageId: msg.id, receivedSeq, ownerSeq })
       await db.rules.put(key, { ...r, last, ...(last === 'considering' && { pendingEvent: eventKey }),
         lastAt: last === 'considering' ? Date.now() : r.lastAt, history: legacy.length ? [] : r.history })
       if (last !== 'considering') return

@@ -12,7 +12,6 @@
     "src/viewer-states.ts",
     "src/identity/index.ts",
     "src/identity/keys.ts",
-    "src/identity/mock.ts",
     "src/identity/types.ts"
   ],
   "references": [

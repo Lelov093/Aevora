@@ -4,7 +4,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
-import { Button, Checkbox, IconUserOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, QuestionDialog } from './AevoraControls.tsx'
+import { IconUserOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DiaryPage } from '../diary-record.ts'
 import { DiaryRow, submitDiaryQuestion } from './CompanionDiary.tsx'
@@ -66,7 +67,7 @@ export function DiaryLibrary({ label, load, open, writeToday, setContext }: Libr
   }
   return <section aria-label={label('diaryTitle')}>
     <div className={css.libraryHeader}><h2>{label('diaryEntries')}</h2>
-      {library && !failed && <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void change('writing', async () => {
+      {library && !failed && <Button disabled={!!busy} onClick={() => void change('writing', async () => {
         await writeToday(library.sessionId)
         setLibrary(undefined)
         reload(n => n + 1)
@@ -74,7 +75,7 @@ export function DiaryLibrary({ label, load, open, writeToday, setContext }: Libr
     </div>
     {library && !failed && <p className={css.libraryHint}>{label('diaryTodayHint')}</p>}
     {notice && <p role="alert">{notice}</p>}
-    {failed ? <div role="alert">{label('diaryLoadError')} <Button size="sm" onClick={() => reload(n => n + 1)}>{label('refresh')}</Button></div>
+    {failed ? <div role="alert">{label('diaryLoadError')} <Button onClick={() => reload(n => n + 1)}>{label('refresh')}</Button></div>
       : !library ? <p role="status">{label('loading')}</p>
       : dates.size === 0 ? <p>{label('diaryEmpty')}</p> : null}
     {library && !failed && Array.from(dates, ([day, pages]) => <section key={day} className={css.day}>
@@ -84,12 +85,12 @@ export function DiaryLibrary({ label, load, open, writeToday, setContext }: Libr
         const period = hour < 6 ? 'diaryDawn' : hour < 12 ? 'diaryMorning' : hour < 18 ? 'diaryAfternoon' : 'diaryEvening'
         return <DiaryRow key={page.id} node={{ data: page }} label={label} writtenTime={label(period)}
           openParagraph={paragraph => open({ sessionId: library.sessionId, page, paragraph })}
-          memoryControl={<Checkbox className={css.memoryChoice} label={label('diaryContext')} checked={page.contextEnabled} disabled={!!busy}
+          memoryControl={<div className={css.memoryChoice}><Checkbox label={label('diaryContext')} checked={page.contextEnabled} disabled={!!busy}
             onChange={enabled => void change('saving', async () => {
               const saved = await setContext(library.sessionId, page.id, page.contextRevision, enabled)
               setLibrary(current => current?.sessionId === library.sessionId ? { ...current, entries: current.entries.map(entry =>
                 entry.id === page.id ? { ...entry, contextEnabled: saved.enabled, contextRevision: saved.revision } : entry) } : current)
-            })} />} />
+            })} /></div>} />
       })}
     </section>)}
   </section>
@@ -128,9 +129,9 @@ export function installDiaryLibrary(ctx: Context, label: Label, tools: () => Com
     const item = useSyncExternalStore(selection.subscribe, selection.getSnapshot)
     if (!item || item.sessionId !== sessionId) return null
     const close = () => { if (selection.getSnapshot() === item) selection.set(undefined) }
-    return <Modal open title={label('diaryReply')} closeLabel={label('diaryClose')} onClose={close}>
+    return <QuestionDialog title={label('diaryReply')} closeLabel={label('diaryClose')} onClose={close}>
       <DiaryRow key={item.page.id + ':' + item.paragraph} label={label} node={{ data: item.page }} paragraph={item.paragraph}
         submit={async line => { await submitDiaryQuestion(ctx, sessionId, line, label); close() }} />
-    </Modal>
+    </QuestionDialog>
   }))
 }

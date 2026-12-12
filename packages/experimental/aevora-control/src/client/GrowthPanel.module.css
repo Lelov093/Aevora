@@ -1,0 +1,57 @@
+.panel, .group, .review, .sources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.panel {
+  padding: clamp(12px, 3%, 22px);
+  background: var(--aevora-surface-reading, #fffefd);
+  color: var(--aevora-ink, #202a50);
+  border: 1px solid var(--aevora-border-soft, #cbdcd5);
+  border-radius: var(--dsw-radius-lg);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.panel :is(h3, h4, p, dd, dl, ol) { margin: 0; }
+.panel h3 { font-size: 17px; font-weight: 600; }
+.panel :is(h4, strong) { font-size: 14px; font-weight: 600; }
+.panel button { font-size: 13px; }
+.panel ol { padding-inline-start: 1.4em; }
+.panel dl { display: grid; grid-template-columns: fit-content(28%) minmax(0, 1fr); gap: 6px 14px; }
+.panel dt { min-width: 4em; }
+.panel :is(small, dt, time), .hint { color: var(--aevora-ink-muted, #52646c); font-size: 13px; }
+.row, .actions, .methods button {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.row, .methods button { justify-content: space-between; }
+.methods {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 8px;
+}
+.methods button { width: 100%; min-height: 44px; text-align: start; }
+.methods button[aria-pressed="true"] { border-color: var(--aevora-accent, #417469); }
+.methods button small { font-size: 12px; }
+.group > .group { padding-block-start: 14px; border-top: 1px solid var(--aevora-border-soft, #cbdcd5); gap: 8px; }
+.sources, .review {
+  background: var(--aevora-surface-soft, #ecf9f6);
+  border-radius: 12px;
+  padding: 12px 14px;
+  gap: 8px;
+}
+.record, .review, .panel [role="alert"] {
+  border-inline-start: 3px solid var(--aevora-accent, #417469);
+  padding-inline-start: 12px;
+}
+.record { border-color: var(--aevora-border-soft, #cbdcd5); }
+.record p { white-space: pre-wrap; }
+.review label { display: grid; gap: 6px; }
+.review button[aria-haspopup], .review .actions button:last-child { background: var(--aevora-surface-reading, #fffefd); }
+.panel [role="status"] { font-weight: 600; }
+@media (forced-colors: active) {
+  .methods button[aria-pressed="true"] { border-color: Highlight; text-decoration: underline; }
+}

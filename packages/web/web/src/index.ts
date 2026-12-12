@@ -17,6 +17,8 @@ import type {
   WebSearchResult,
 } from './types.ts'
 import { WebError } from './types.ts'
+import type { WebSearchOwner, WebSearchAttempt } from './types.ts'
+export type { WebSearchOwner, WebSearchAttempt } from './types.ts'
 
 export {
   WebError,
@@ -33,6 +35,14 @@ export type {
 } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Observed outcome of one attributed provider call. Excludes search text and credentials.
+     * @mode emit
+     * @param attempt - Timing and provider-reported units for one query.
+     */
+    'web/search-attempt'(attempt: WebSearchAttempt): void
+  }
   interface Context {
     web: WebRuntime
   }
@@ -137,11 +147,29 @@ export class WebRuntime extends Service {
    * if the provider over-returns, `sources[]` is truncated and `truncated` set.
    * @param request - the query and optional result limit.
    * @param signal - optional cancellation signal forwarded to the provider.
+   * @param owner - Optional Session and tool coordinates for observing this provider attempt.
    * @returns the provider's results, capped to `request.maxResults`.
    */
-  async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
-    const result = await this.selectSearchProvider().search(request, signal)
-    return capSources(result, request.maxResults)
+  async search(request: WebSearchRequest, signal?: AbortSignal, owner?: WebSearchOwner): Promise<WebSearchResult> {
+    const provider = this.selectSearchProvider()
+    const startedAt = Date.now()
+    const report = (status: WebSearchAttempt['status'], reason: string | null, credits: number | null) => {
+      if (!owner) return
+      try {
+        this.ctx.emit('web/search-attempt', { ...owner, attemptId: crypto.randomUUID(), provider: provider.id, startedAt,
+          durationMs: Math.max(0, Date.now() - startedAt), status, reason, credits })
+      } catch (error) {
+        this.ctx.logger.warn('Web search observation failed (%s)', error instanceof Error ? error.name : 'unknown')
+      }
+    }
+    try {
+      const result = capSources(await provider.search(request, signal), request.maxResults)
+      report('completed', null, result.credits ?? null)
+      return result
+    } catch (error) {
+      report(signal?.aborted ? 'cancelled' : 'failed', error instanceof WebError ? error.code : 'WEB_PROVIDER_ERROR', null)
+      throw error
+    }
   }
 
   /**

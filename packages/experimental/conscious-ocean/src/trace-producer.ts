@@ -7,15 +7,15 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionSeq as SessionSeqType } from '@deepseek-ai/dsh-session'
 import {
-  CONVERSATION_PREFERENCE_POLICY, matchesConversationScene, personalMaterialFilter,
+  CONVERSATION_PREFERENCE_POLICY, TASK_CONTINUATION_POLICY, conversationPreferences, personalMaterialFilter,
   type MemoryItem, type MemoryProvider, type MemoryScope,
 } from '@deepseek-ai/dsh-experimental-memory'
-import { DEFAULT_COMPILER_VERSION, DEFAULT_POLICY_VERSION, prepareDeterministicMemoryActivation } from './activation.ts'
+import { DEFAULT_COMPILER_VERSION, DEFAULT_POLICY_VERSION, memorySourceId, prepareDeterministicMemoryActivation } from './activation.ts'
 import type { RecallLimits } from './associative-recall.ts'
 import type { MemoryAccessibilityPolicy, PreferenceFeedbackCount } from './activation.ts'
-import type { EpisodeContextCandidate } from './episode-context.ts'
+import { recallKey, type EpisodeContextCandidate } from './episode-context.ts'
 import { createContextManifestAttachment } from './context-attachment.ts'
-import { excludeForgottenHistory, forgottenMemorySources, repliesUsingForgottenMemory } from './history-exclusion.ts'
+import { reconcileRecallHistory, repliesUsingWithdrawnRecall, type RecallPolicy } from './history-exclusion.ts'
 import { replyPreferenceReader } from './reply-preferences.ts'
 import type {
   CognitionRequestAttempt, CognitionRequestSubmittedEvent, CognitionTraceEndEvent, CognitionTraceStartEvent,
@@ -82,6 +82,7 @@ interface ActiveTrace {
   readonly requestId: ReturnType<typeof ActivationRequestId>
   readonly turn: number
   readonly step: number
+  readonly excluded: ReadonlySet<string>
   manifest: ContextManifest
   pendingAttachedManifest: ContextManifest | undefined
   pendingLocations?: { messageId: string; locations: readonly import('./context-attachment.ts').RecallLocation[] }
@@ -197,6 +198,10 @@ export function installActivationTraceProducer(
   const submissions = new WeakMap<GenerateOptions, { session: Session; seq: SessionSeqType }>()
   const budgetTokens = options.budgetTokens ?? DEFAULT_BUDGET_TOKENS
   const scopeOf = options.scopeOf ?? (() => DEFAULT_SCOPE)
+  const recallPolicy = (agent: Agent): RecallPolicy => ({
+    scope: scopeOf(agent), time: options.now?.() ?? Date.now(),
+    ...(options.minimumRecallability === undefined ? {} : { minimum: options.minimumRecallability }),
+  })
   const current = (session: Session, turn: number, step: number): ActiveTrace | undefined => (
     activeBySession.get(session)?.get(traceKey(turn, step))
   )
@@ -231,11 +236,23 @@ export function installActivationTraceProducer(
     })
   }
   const stopHistoryBeforeStep = ctx.on('agent/pre-step', ({ agent, signal }, next) => {
-    if (!signal.aborted) excludeForgottenHistory(agent.session, memory)
+    if (!signal.aborted) reconcileRecallHistory(agent.session, memory, recallPolicy(agent))
     return next()
   }, { prepend: true })
   const stopHistoryBeforeFreeze = ctx.on('agent/before-request-freeze', ({ agent, turn, step, signal }) => {
-    if (!signal.aborted) excludeForgottenHistory(agent.session, memory, current(agent.session, turn, step)?.manifest)
+    if (signal.aborted) return
+    const active = current(agent.session, turn, step)
+    try {
+      if (active?.pendingLocations) {
+        for (const seq of active.contextEventSeqs) recordAttachmentLocations(active, seq)
+      }
+      const policy = recallPolicy(agent)
+      reconcileRecallHistory(agent.session, memory, active ? { ...policy, excluded: active.excluded } : policy, active?.manifest)
+    } catch (error) {
+      // Notification listeners cannot veto dispatch by throwing. The loop checks cancellation before freezing.
+      agent.cancel({ kind: 'hook', reason: '无法核对自动回忆，已停止本次请求。请重试。' }, { keepInbox: true })
+      ctx.logger.warn('conscious-ocean: could not verify automatic recall before dispatch', error)
+    }
   })
   const stopPreStep = ctx.on('agent/pre-step', async ({ agent, messages, turn, step, signal }, next): Promise<PreStepDecision> => {
     if (signal.aborted) return next()
@@ -250,21 +267,27 @@ export function installActivationTraceProducer(
     appendEvent(ctx, agent.session, 'cognition/trace-start', startEvent)
     let prepared: ReturnType<typeof prepareDeterministicMemoryActivation>
     const topics = new Map<MemoryItem, string>()
+    const excluded = new Set<string>()
     try {
       const offered: EpisodeContextCandidate[] = []
       if (options.attachPreparedManifest && messages.some(message => message.source.kind === 'user')) {
         ctx.emit('conscious-ocean/episode-candidates', agent.session, messages, candidate => { offered.push(candidate) })
       }
       const items = memory.list({ includeForgotten: true })
-      const forgotten = offered.length ? forgottenMemorySources(items) : undefined
-      const excludedReplies = forgotten?.size ? repliesUsingForgottenMemory(agent.session.snapshotEvents(), forgotten) : undefined
-      const episodes = excludedReplies?.size
-        ? offered.filter(episode => !episode.eventSeqs.some(seq => excludedReplies.has(seq)))
-        : offered
-      const episodeSources = episodes.map(episode => ({ sourceEvidence: episode.eventSeqs.map(eventSeq => ({ sessionId: agent.session.id, eventSeq })) }))
+      const episodeSources = offered.map(episode => ({ sourceEvidence: episode.eventSeqs.map(eventSeq => ({ sessionId: agent.session.id, eventSeq })) }))
       const eligible = await personalMaterialFilter(ctx, [...items, ...episodeSources])
-      const eligibleItems = items.filter(eligible)
-      const scope = scopeOf(agent)
+      const eligibleItems = items.filter(item => {
+        if (eligible(item)) return true
+        excluded.add(memorySourceId(item.memoryId))
+        return false
+      })
+      const policy = recallPolicy(agent)
+      const { scope } = policy
+      const excludedReplies = offered.length
+        ? repliesUsingWithdrawnRecall(agent.session.id, agent.session.snapshotEvents(), eligibleItems, policy)
+        : undefined
+      const episodes = offered.filter((episode, index) => eligible(episodeSources[index]!)
+        && !episode.eventSeqs.some(seq => excludedReplies?.has(seq)))
       const queryMessages = messages.flatMap(({ id, source, content }) => source.kind === 'user' ? [{
         id: String(id), text: content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n'),
         localOwner: 'rpcId' in source && !('principal' in source) && !('aevoraOwnerQq' in source),
@@ -272,10 +295,10 @@ export function installActivationTraceProducer(
       const preferenceFeedback = new Map<MemoryItem['memoryId'], PreferenceFeedbackCount>()
       const localOwner = queryMessages.some(message => message.localOwner)
       if (options.attachPreparedManifest && scope.kind === 'user' && localOwner && !signal.aborted) {
+        const preferences = conversationPreferences(eligibleItems, policy.time)
+        const matches = queryMessages.filter(message => message.localOwner).map(message => preferences.select(message.text))
         const candidates = eligibleItems.filter(item => item.scope.kind === 'user' && item.kind === 'preference'
-          && item.recallState === 'enabled' && item.deletionState === 'active' && item.admissionState === 'accepted'
-          && item.policyVersion === CONVERSATION_PREFERENCE_POLICY
-          && queryMessages.some(message => matchesConversationScene(item.applicability, message.text)))
+          && item.policyVersion === CONVERSATION_PREFERENCE_POLICY && matches.some(ids => ids.has(item.memoryId)))
         if (candidates.length) {
           await ctx.parallel('conscious-ocean/preference-feedback', candidates, (id, count) => { preferenceFeedback.set(id, count) }, signal, replyPreferenceReader)
         }
@@ -295,13 +318,32 @@ export function installActivationTraceProducer(
         sessionWatermark: startEvent.sessionWatermark,
         scope,
         budgetTokens,
-        episodes: episodes.filter((_, index) => eligible(episodeSources[index]!)),
+        episodes,
         ...(options.minimumRecallability === undefined ? {} : { minimumRecallability: options.minimumRecallability }),
         ...(options.policyVersion === undefined ? {} : { policyVersion: options.policyVersion }),
         ...(options.compilerVersion === undefined ? {} : { compilerVersion: options.compilerVersion }),
-        ...(options.now === undefined ? {} : { now: options.now() }),
+        now: policy.time,
         ...(options.accessibilityPolicy === undefined ? {} : { accessibilityPolicy: options.accessibilityPolicy }),
       })
+      // A previous copy cannot bypass this request's admission or budget decision.
+      for (const omission of prepared.manifest.omissions ?? []) {
+        for (const ref of omission.sourceRefs) if (ref.startsWith('memory:')) excluded.add(ref)
+      }
+      if (offered.length) {
+        const admitted = new Set(prepared.selectedEpisodes?.map(episode => recallKey(episode.sourceId, episode.diary)))
+        for (const episode of offered) {
+          const key = recallKey(episode.sourceId, episode.diary)
+          if (!admitted.has(key)) excluded.add(key)
+        }
+      }
+      // Scoped preferences and task continuations need a fresh match on a new user turn.
+      if (queryMessages.length) {
+        const selected = new Set(prepared.selectedItems)
+        for (const item of eligibleItems) {
+          if ((item.policyVersion === CONVERSATION_PREFERENCE_POLICY || item.policyVersion === TASK_CONTINUATION_POLICY)
+            && !selected.has(item)) excluded.add(memorySourceId(item.memoryId))
+        }
+      }
       if (options.attachPreparedManifest && scope.kind === 'user' && localOwner && prepared.selectedItems.length && !signal.aborted) {
         await ctx.parallel('conscious-ocean/memory-topics', prepared.selectedItems, (item, topic) => {
           topics.set(item, topic)
@@ -321,6 +363,7 @@ export function installActivationTraceProducer(
       requestId,
       turn,
       step,
+      excluded,
       manifest: prepared.manifest,
       pendingAttachedManifest: undefined,
       coverage: prepared.trace.coverage,
@@ -437,7 +480,9 @@ export function installActivationTraceProducer(
     if (submissionSeq !== undefined) {
       active.requestAttempts.push({ requestAttempt, submissionEventSeq: submissionSeq })
       submissions.set(request, { session, seq: submissionSeq })
-      if (attached) active.manifest = markManifestSubmitted(active.manifest, fragmentIds)
+      if (attached || active.manifest.fragments.some(fragment => fragment.attached === 'yes')) {
+        active.manifest = markManifestSubmitted(active.manifest, fragmentIds)
+      }
       try {
         for (const seq of active.contextEventSeqs) recordAttachmentLocations(active, seq)
         appendPluginRecord(session, 'plugin:conscious-ocean/frozen-input', {
@@ -448,10 +493,13 @@ export function installActivationTraceProducer(
       }
     }
   })
-  const stopAdapter = ctx.on('llm/adapter-input', (request, projection) => {
+  const stopAdapter = ctx.on('llm/adapter-input', (request, projection, actual) => {
     const submission = submissions.get(request)
     if (submission === undefined) return
-    appendPluginRecord(submission.session, 'plugin:conscious-ocean/adapter-input', { submissionEventSeq: submission.seq, projection })
+    const images = actual.messages.reduce((sum, msg) => sum + msg.content.filter(block => block.type === 'image').length, 0)
+    appendPluginRecord(submission.session, 'plugin:conscious-ocean/adapter-input', {
+      submissionEventSeq: submission.seq, projection, ...(images > 0 && { images }),
+    })
   })
   const dispose = (): void => {
     stopReplyPreferences()

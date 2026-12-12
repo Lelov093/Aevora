@@ -1,0 +1,45 @@
+.card, .stack, .step, .source, .notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.card {
+  width: 100%;
+  box-sizing: border-box;
+  padding: clamp(12px, 2vw, 21px);
+  background: var(--aevora-surface-reading, #fffefd);
+  color: var(--aevora-ink, #202a50);
+  border: 1px solid var(--aevora-border-soft, #cbdcd5);
+  border-radius: var(--aevora-radius-card, 16px);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.card :is(h3, h4, blockquote, p, ol, fieldset) { margin: 0; }
+.card fieldset { padding: 0; border: 0; min-inline-size: 0; }
+.card h3 { font-weight: 650; font-size: 17px; }
+.card h4 { font-weight: 600; font-size: 14px; }
+.card label { display: grid; gap: 5px; min-width: 0; }
+.card :is(p, blockquote) { white-space: pre-wrap; }
+.card :is(input, textarea) { width: 100%; min-width: 0; box-sizing: border-box; }
+.card small, .card blockquote { font-size: 13px; }
+.columns, .limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr));
+  gap: 12px;
+}
+.limits { grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.row :is(h3, strong, .badge):first-child { margin-inline-end: auto; }
+.step, .notice, .source {
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--aevora-border-soft, #cbdcd5);
+}
+.step { align-content: start; }
+.source blockquote { border-inline-start: 3px solid var(--aevora-accent, #417469); padding-inline-start: 10px; }
+.badge { font-weight: 600; }
+.notice, .step[data-mission-step="done"] { background: var(--aevora-surface-mint, #e5f4ed); }
+.card [role="alert"] { border-inline-start: 3px solid #bb645c; padding-inline-start: 10px; }

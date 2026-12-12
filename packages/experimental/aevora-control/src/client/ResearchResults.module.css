@@ -1,0 +1,31 @@
+.results, .results section, .source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.results { border-top: 1px solid var(--aevora-border-soft, #cbdcd5); margin-top: 6px; padding-top: 12px; }
+.results h3 { font-size: 15px; margin: 0; }
+.results small, .row { font-size: 13px; color: var(--aevora-ink-muted, #52646c); }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.source {
+  background: var(--aevora-surface-reading, #fffefd);
+  border: 1px solid var(--aevora-border-soft, #cbdcd5);
+  padding: 12px 14px;
+  border-radius: 14px;
+}
+.source blockquote {
+  margin: 6px 0;
+  border-inline-start: 3px solid var(--aevora-accent, #417469);
+  padding-inline-start: 10px;
+  white-space: pre-wrap;
+}
+.source a { color: var(--aevora-ink, #202a50); text-underline-offset: 3px; }
+.results button { justify-self: start; text-align: start; white-space: normal; }
+.status { font-weight: 600; }
+.results [data-research-status="conflict"] .status {
+  border-inline-start: 3px solid var(--aevora-accent, #417469);
+  padding-inline-start: 8px;
+}

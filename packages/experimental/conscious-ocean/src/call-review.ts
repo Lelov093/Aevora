@@ -18,6 +18,7 @@ const result = z.object({ callSeq: counter, finish: z.string(), output: z.array(
 const owners = new Map([
   ['plugin:aevora-control/diary-request', 'diary'], ['plugin:aevora-control/qq-request', 'qq-decision'],
   ['plugin:aevora-control/work-method-request', 'work-method'],
+  ['plugin:aevora-control/mission-request', 'mission'],
   ['compaction/start', 'compaction'], ['session/title-llm-request', 'session-title'], ['voice/interruption-request', 'voice-interruption'],
   ['plugin:translator/request', 'translation'],
 ])
@@ -78,6 +79,8 @@ function ownerEvidence(event: SessionEvent, purpose: string, events: readonly Se
     return z.object({ provider: z.string(), model: z.string(), input: z.string(), effort: z.string().optional(),
       maxTokens: counter.optional(), outputLimit: counter.optional() }).safeParse(event.data).data
   }
+  if (purpose === 'mission') return z.object({ config: options.omit({ messages: true }), messages: z.array(message),
+    id: z.string(), run: z.string() }).safeParse(event.data).data
   if (purpose === 'work-method') return z.object({ config: options.omit({ messages: true }), messages: z.array(message),
     selected: z.array(counter).min(2).max(6) }).safeParse(event.data).data
   if (purpose === 'session-title') return z.object({ messageSeqs: z.array(counter), system: z.string(), messages: z.array(message),

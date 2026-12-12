@@ -207,6 +207,7 @@ export function installCompanionDiary(ctx: Context, limits: { inputTokens: numbe
       ...(!auto && !followup ? { recall: 'candidate' } : {}),
       ...followup ? { followup } : {}, ...usage ? { usage } : {} })
     if (!await ctx.sessions.flush(session)) return { kind: 'error', text: '请先回看原聊天，确认日记是否已保存。' }
+    if (!followup) ctx.emit('aevora/diary-saved', session.id)
     return { kind: 'success', sourceEventSeq }
   }
   ctx.on('agent/status', ({ agent, status }) => { if (status !== 'idle') running.get(agent)?.abort() }, { global: true })

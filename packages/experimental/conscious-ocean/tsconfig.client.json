@@ -13,6 +13,7 @@
     "src/projection.ts",
     "src/provider.ts",
     "src/recall-layout.ts",
+    "src/recall-impact.ts",
     "src/request-input.ts",
     "src/request-sources.ts",
     "src/scene-projection.ts",

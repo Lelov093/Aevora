@@ -629,3 +629,47 @@
     transition: none;
   }
 }
+
+/* The backing grows only with the rendered rows, leaving unused sidebar space clear. */
+:global(body[data-ds-theme='aevora-rain']) .groupSection,
+:global(body[data-ds-theme='aevora-rain']) .flatList > *,
+:global(body[data-ds-theme='aevora-rain']) .searchTree,
+:global(body[data-ds-theme='aevora-rain']) .emptyState,
+:global(body[data-ds-theme='aevora-rain']) .empty,
+:global(body[data-ds-theme='aevora-rain']) .searchStatus {
+  border-radius: var(--aevora-radius-control);
+  background-color: #2e203c52;
+  text-shadow: 0 1px 2px #20122d80;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .list:has(> :nth-child(5)) .groupSection,
+:global(body[data-ds-theme='aevora-rain']) .groupSection:has(> :nth-child(5)),
+:global(body[data-ds-theme='aevora-rain']) .flatList:has(> :nth-child(5)) > *,
+:global(body[data-ds-theme='aevora-rain']) .searchTree {
+  background-color: #30233ec2;
+}
+
+:global(body[data-ds-theme='aevora-rain']) .fade {
+  display: none;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .groupSection,
+:global(body[data-ds-theme='aevora-whale']) .flatList > *,
+:global(body[data-ds-theme='aevora-whale']) .searchTree,
+:global(body[data-ds-theme='aevora-whale']) .emptyState,
+:global(body[data-ds-theme='aevora-whale']) .empty,
+:global(body[data-ds-theme='aevora-whale']) .searchStatus {
+  border-radius: var(--aevora-radius-control);
+  background: #e5f8ff75;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .list:has(> :nth-child(4)) .groupSection,
+:global(body[data-ds-theme='aevora-whale']) .groupSection:has(> :nth-child(5)),
+:global(body[data-ds-theme='aevora-whale']) .flatList:has(> :nth-child(5)) > *,
+:global(body[data-ds-theme='aevora-whale']) .searchTree {
+  background: #effbffdf;
+}
+
+:global(body[data-ds-theme='aevora-whale']) .fade {
+  display: none;
+}

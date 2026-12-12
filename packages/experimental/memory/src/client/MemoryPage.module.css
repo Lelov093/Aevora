@@ -19,6 +19,8 @@
   scrollbar-gutter: stable;
   --dsh-scrollbar-width: 9px;
   --dsh-scrollbar-thumb-border: 2px;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
 .content {
@@ -98,6 +100,83 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
+}
+
+.reviews {
+  margin: 0 0 20px;
+  padding: 16px 18px;
+  border: 0.5px solid var(--aevora-border-soft, var(--dsw-alias-border-l3));
+  border-radius: var(--aevora-radius-card, 16px);
+  background: var(--aevora-surface-card, var(--dsw-alias-bg-base));
+  box-shadow: var(--aevora-shadow-card, none);
+}
+
+.reviews h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.reviews p,
+.version > span {
+  margin: 4px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.versions {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  list-style: none;
+  border-top: 0.5px solid var(--aevora-border-soft, var(--dsw-alias-border-l3));
+}
+
+.reviewRow {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.version {
+  flex: 1 1 300px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.choice {
+  appearance: none;
+  min-height: 34px;
+  padding: 5px 13px;
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  background: var(--aevora-surface-card-strong, var(--dsw-alias-bg-base));
+  border: 0.5px solid var(--aevora-border-soft, var(--dsw-alias-border-l3));
+  border-radius: var(--aevora-radius-control, 12px);
+  cursor: pointer;
+}
+
+.choice[data-primary] {
+  background: var(--aevora-surface-soft, var(--dsw-alias-interactive-bg-hover));
+  border-color: currentColor;
+}
+@media (hover: hover) {
+  .choice:enabled:hover {
+    background: var(--aevora-surface-soft, var(--dsw-alias-interactive-bg-hover));
+    border-color: currentColor;
+  }
+}
+
+.choice:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.choice:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .toolbar {

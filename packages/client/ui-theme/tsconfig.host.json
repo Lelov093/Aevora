@@ -7,8 +7,11 @@
   },
   "files": [
     "src/aevora.ts",
+    "src/cloud-whale.ts",
+    "src/dusk-rain.ts",
     "src/azure-bloom.ts",
     "src/boot-theme.ts",
+    "src/builtin-themes.ts",
     "src/index.ts",
     "src/theme-settings.ts"
   ],

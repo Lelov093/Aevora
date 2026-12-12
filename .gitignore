@@ -48,3 +48,24 @@ worktrees/
 .agents/worktrees/
 .typert-*/
 native/system/test/bin/
+
+# Keep local profiles, development notes and test data out of source releases.
+.env.*
+*.key
+*.pfx
+*.p12
+*.log
+/.agents/
+/.codex/
+/.claude/
+/.playwright-cli/
+/docs/
+/benchmarks/
+/snapshots/
+/reports/
+/tests/
+/packages/test-support/
+**/tests/
+**/__tests__/
+*.test.*
+*.spec.*

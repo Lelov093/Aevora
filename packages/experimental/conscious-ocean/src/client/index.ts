@@ -9,6 +9,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-experimental-memory/client'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
+import type { RecallReview } from './RecallExplanation.tsx'
+import type { ReadRecallImpact } from '../recall-impact.ts'
 import { OceanTab } from './OceanTab.tsx'
 import { en, NS, zh } from './locales.ts'
 import { createConsciousOceanClientSceneBridge, createConsciousOceanClientSceneSource } from './scene-source.ts'
@@ -39,6 +41,13 @@ export type {
   ConsciousOceanClientSessionBinding,
   ConsciousOceanClientSessions,
 } from './scene-source.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Optional Client connection to the owner's other chats. */
+    aevoraRecallPreview: ReadRecallImpact
+  }
+}
 
 declare global {
   interface Window {
@@ -92,6 +101,10 @@ export function apply(ctx: Context): void {
     child.effect(() => sceneSource.connectMemory(child.memorySnapshot), 'conscious-ocean: live Memory world')
   })
   const sceneBridge = sceneSource === undefined ? undefined : createConsciousOceanClientSceneBridge(sceneSource)
+  const review: RecallReview = {
+    read: (current, source, revision, signal) => ctx.get('aevoraRecallPreview')?.(current, source, revision, signal) ?? Promise.resolve(null),
+    title: id => sessionService?.list.getSnapshot().byId[id]?.displayTitle,
+  }
   const previousBridge = typeof window === 'undefined' ? undefined : window.__AEVORA_CONSCIOUS_OCEAN__
   ctx.effect(() => {
     if (sceneBridge !== undefined && typeof window !== 'undefined') window.__AEVORA_CONSCIOUS_OCEAN__ = sceneBridge
@@ -120,6 +133,7 @@ export function apply(ctx: Context): void {
       return {
         rendererFactory,
         sessionKey: sessionId,
+        review,
         loadHistory: () => sessions?.binding(sessionId)?.session.loadThrough(SessionSeq(0)) ?? Promise.resolve(),
         hooks: {
           scene: sceneSource?.forSession(sessionId) ?? emptySceneSource,

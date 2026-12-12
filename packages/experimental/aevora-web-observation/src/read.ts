@@ -139,9 +139,10 @@ export interface ActivityPageReader {
   /**
    * @param input - Exact page approved for this opportunity.
    * @param signal - Stops the current read.
+   * @param scope - A topic check selects its own passage from the bounded rendered document.
    * @returns A passage from the response and its final verified URL.
    */
-  read(input: string, signal: AbortSignal): Promise<{ source: string; excerpt: string }>
+  read(input: string, signal: AbortSignal, scope?: 'research'): Promise<{ source: string; excerpt: string }>
 }
 
 /**
@@ -156,13 +157,13 @@ export function activityPageReader(lifetime: AbortSignal): ActivityPageReader {
       const route = proxyRouteFor(url)
       return !route.proxied || supportsActivityProxy(route.proxy)
     },
-    async read(input, signal) {
+    async read(input, signal, scope) {
       const url = publicPageUrl(input)
       if (!url) throw new ObservationError('A public HTTPS page is required.')
       const active = AbortSignal.any([lifetime, signal, AbortSignal.timeout(10_000)])
       const result = await fetchPage({ kind: 'activity', url }, active)
       active.throwIfAborted()
-      const excerpt = pageExcerpt(result.body, RESPONSE_BYTES, 512)
+      const excerpt = pageExcerpt(result.body, RESPONSE_BYTES, scope === 'research' ? RESPONSE_BYTES : 512)
       if (!excerpt) throw new ObservationError('The approved page has no readable text.')
       return { source: result.url, excerpt }
     },

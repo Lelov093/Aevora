@@ -15,7 +15,7 @@ import type { OceanCameraState, OceanRendererFactory, OceanRendererFailure, Ocea
 import { AreaDetails, SceneNavigation, navigationTitles } from './SceneNavigation.tsx'
 import { navigationAreas, type NavigationArea } from './scene-navigation.ts'
 import { type ConsciousOceanKey } from './locales.ts'
-import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
+import { SessionId, type SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { RequestCards, readSentSnapshot, requestStamp, type InspectorRoute, type Message, type RequestRow } from './RequestCards.tsx'
 import { readReplayPosition, saveReplayPosition } from './replay-position.ts'
 import { stepFeedback } from './step-feedback.ts'
@@ -23,6 +23,7 @@ import { attachedFragmentText, requestTimeline, sceneThroughStep, type PackingSt
 import { useRequestNavigation, type Cursor } from './use-request-navigation.ts'
 import { InspectorBreadcrumbs, readingTrail, sameReadingPage } from './InspectorBreadcrumbs.tsx'
 import { SourceReferences } from './SourceReferences.tsx'
+import { RecallExplanation, type RecallReview } from './RecallExplanation.tsx'
 import { ObjectInspector } from './ObjectInspector.tsx'
 import { ReplayControls } from './ReplayControls.tsx'
 import { ReplayPositionCard } from './ReplayPositionCard.tsx'
@@ -38,6 +39,7 @@ export interface ConsciousOceanInjected {
   readonly rendererFactory?: OceanRendererFactory
   readonly sessionKey?: string
   readonly loadHistory?: () => Promise<void>
+  readonly review?: RecallReview
   readonly scene?: OceanSceneProjection
   readonly hooks: {
     readonly scene: HostObservable<OceanSceneProjection | undefined>
@@ -68,6 +70,7 @@ type ReplayReturn = 'step' | 'request'
 interface WorkspaceProps {
   sessionKey: string | undefined
   loadHistory: (() => Promise<void>) | undefined
+  review: RecallReview | undefined
   t: Translate
   scene: OceanSceneProjection | undefined
   world: CognitiveWorldSnapshot | undefined
@@ -89,7 +92,7 @@ export function OceanTab(props: ConsciousOceanProps): ReactNode {
   const eventWindow = props.useEventWindow(value => value)
   const session = props.useProjection('consciousOcean/session')
   const { tab, sidebar } = props.useTabInfo()
-  return <OceanWorkspace key={props.sessionKey} sessionKey={props.sessionKey} loadHistory={props.loadHistory} t={props.t} scene={props.scene ?? scene} world={world} eventWindow={eventWindow}
+  return <OceanWorkspace key={props.sessionKey} sessionKey={props.sessionKey} loadHistory={props.loadHistory} review={props.review} t={props.t} scene={props.scene ?? scene} world={world} eventWindow={eventWindow}
     evidence={session?.activationEvidence} traceStatus={session?.latestTraceStatus} visible={tab.visible}
     fullscreen={sidebar.fullscreen} factory={props.rendererFactory ?? factoryDefault} />
 }
@@ -114,7 +117,7 @@ function singleInputFragment(input: Message | undefined) {
   if (Array.isArray(ids) && ids.length === 1 && typeof ids[0] === 'string') return ids[0]
 }
 
-function OceanWorkspace({ t, scene: latest, sessionKey, loadHistory, world, eventWindow, visible, fullscreen, factory, evidence, traceStatus }: WorkspaceProps) {
+function OceanWorkspace({ t, scene: latest, sessionKey, loadHistory, review, world, eventWindow, visible, fullscreen, factory, evidence, traceStatus }: WorkspaceProps) {
   const uid = useId()
   const mount = useRef<HTMLDivElement>(null)
   const labels = useRef<HTMLDivElement>(null)
@@ -713,6 +716,18 @@ function OceanWorkspace({ t, scene: latest, sessionKey, loadHistory, world, even
     key={page.kind === 'source' ? 'input-references/'+page.index+'/'+page.source : 'object-references/'+selection}
     open={!!page.referencesOpen} toggle={open=>setPage({...page,referencesOpen:open})}
     uses={uses} index={selectedInput} row={row} t={t} choose={chooseRequest}/>
+  const sourceId = page.kind === 'source' && readingSource?.status !== 'withheld'
+    && ['memory', 'recall', 'diary'].includes(readingSource?.kind ?? '') ? readingSource?.id
+    : page.kind === 'area' ? selectedArea?.sources.find(s => s.id === page.sourceId)?.id
+    : page.kind === 'packing-candidate' ? candidate?.id : page.kind !== 'object' ? undefined
+    : record?.kind === 'source' ? record.id : record?.kind === 'projection' ? record.item.sourceId
+    : record?.kind === 'fragment' && record.item.sourceRefs.length === 1 ? record.item.sourceRefs[0] : undefined
+  const explanation = sessionKey && sourceId && (sourceId.startsWith('memory:') || sourceId.startsWith('diary:'))
+    && <RecallExplanation key={JSON.stringify([sourceId, row?.seq, shownEvent])} t={t} session={SessionId(sessionKey)}
+      id={CognitiveSourceId(sourceId)} request={request} world={world} complete={historyComplete} review={review}
+      pause={() => setPlaying(false)} selection={page.kind === 'source'
+        ? { index: page.index, ...(readingSource?.diary && { paragraph: readingSource.diary.paragraph }) }
+        : record?.kind === 'fragment' ? { fragment: record.id } : {}} />
   const knownTarget = feedback?.label === 'recallKnown' ? full?.sources.find(s=>s.id===feedback.edge?.toId)?.origin : undefined
   const stepTargets = feedback?.targets.map(id=>{
     const item=journey?.candidates.find(value=>value.id===id)
@@ -837,20 +852,20 @@ function OceanWorkspace({ t, scene: latest, sessionKey, loadHistory, world, even
           {request.needsHistory && <button type="button" className={css['request-entry']} disabled={request.historyStatus==='loading'} onClick={()=>void request.hydrate()}>
             {t(request.historyStatus==='failed'?'retryLoad':request.historyStatus==='loading'?'loading':'earlier')}</button>}
           <div key={readingViewKey} className={css['inspector-page']} data-inspector-content>
-            {page.kind==='area' ? selectedArea ? <AreaDetails t={t} area={selectedArea} worldLoaded={!!world || !!full}
-              sourceId={page.sourceId} openSource={openSource} openInput={openInput} settings={()=>go({kind:'settings'})}/> : <p>{t('areaUnlinked')}</p>
+            {page.kind==='area' ? selectedArea ? <><AreaDetails t={t} area={selectedArea} worldLoaded={!!world || !!full}
+              sourceId={page.sourceId} openSource={openSource} openInput={openInput} settings={()=>go({kind:'settings'})}/>{explanation}</> : <p>{t('areaUnlinked')}</p>
               : page.kind==='stage' && packing && point ? <PackingStage t={t} point={point} prompt={row?.prompt?.preview} controls={packing}
                 name={sceneName} locate={locate} compiled={feedback?.label==='stageCompiled' ? feedback.targets : undefined} summary={openCurrentRequest}/>
-              : page.kind==='packing-candidate' ? candidate ? <PackingCandidateDetails t={t} candidate={candidate} name={candidateName(candidate)} point={point}
+              : page.kind==='packing-candidate' ? candidate ? <><PackingCandidateDetails t={t} candidate={candidate} name={candidateName(candidate)} point={point}
                 seek={step=>selectEvent(step,true)} read={openSentMessage}
-                locate={candidateSource(candidate)?()=>focusCanvasObject(candidate.id):undefined}/> : <p>{t('packingNoCurrentEvidence')}</p>
+                locate={candidateSource(candidate)?()=>focusCanvasObject(candidate.id):undefined}/>{explanation}</> : <p>{t('packingNoCurrentEvidence')}</p>
               : page.kind==='packing-contribution' ? contribution ? <PackingContributionDetails t={t} contribution={contribution} fragments={contributionFragments}
                 seek={step=>selectEvent(step,true)} read={openSentMessage} full={()=>openContributionRequest(contribution)}/> : <p>{t('packingNoCurrentEvidence')}</p>
               : page.kind!=='object' ? <RequestCards t={t} page={page} go={go} rows={rows} row={row} call={call} messages={messages}
-                steps={page.kind==='decisions' ? visibleDecisions : events} point={point} references={references} compiled={feedback?.label==='stageCompiled' ? feedback.targets : undefined}
+                steps={page.kind==='decisions' ? visibleDecisions : events} point={point} references={<>{explanation}{references}</>} compiled={feedback?.label==='stageCompiled' ? feedback.targets : undefined}
                 choose={chooseRequest} selectStep={selectEvent} name={sceneName} locate={locate} locateSource={focusCanvasObject} cutoff={cutoff}
                 prepared={prepared} sentSections={sentSections} messagePaths={messagePaths}/>
-                : <ObjectInspector t={t} references={references} visibleRecord={record} full={full} inspectorEvent={inspectorEvent} submissionConfirmed={submissionConfirmed}
+                : <ObjectInspector t={t} explanation={explanation} references={references} visibleRecord={record} full={full} inspectorEvent={inspectorEvent} submissionConfirmed={submissionConfirmed}
                   sessionKey={sessionKey} request={request} historyComplete={historyComplete} go={go} locate={locate} enter={enter}
                   selectEvent={selectEvent} sceneName={sceneName} statusKey={statusKey} emptyModeText={emptyModeText}/>}
           </div>

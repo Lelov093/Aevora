@@ -13,6 +13,21 @@ export function CognitiveSourceId(value: string): CognitiveSourceId {
   return value as CognitiveSourceId
 }
 
+/** Counts refer to distinct submitted fragments, independent of retries. */
+export interface RecallFootprint {
+  current: number
+  earlier: number
+  diaryPages: number
+  excerpts: number
+}
+
+/** A Profile-local preview never transports another conversation's messages. */
+export interface RecallImpact {
+  topics: string[]
+  chats: (RecallFootprint & { sessionId: SessionId })[]
+  incomplete: boolean
+}
+
 /** Stable identity of one Activation Trace. */
 export type ActivationTraceId = Branded<'AevoraActivationTraceId'>
 
@@ -120,6 +135,9 @@ export interface CognitiveNode {
   readonly evidence?: readonly SourceEvidence[]
   /** Memory validity state when the source provider exposes it. */
   readonly validityState?: string
+  /** First and last millisecond of the Memory's optional recall window. */
+  readonly validFrom?: number
+  readonly validUntil?: number
   /** Memory storage tier when the source provider exposes it. */
   readonly storageTier?: string
   /** Memory recall state when the source provider exposes it. */
